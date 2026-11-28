@@ -1,0 +1,23 @@
+{
+ "_comment": "Identity brokering (scripts/enable-idp.py). Maps CSIR AD groups (LDAP federation 'csir-ad') and Entra ID group object IDs (OIDC IdP 'entra-id') to the six Dev Hub realm roles. Fill in the real names/IDs before enabling; entries left empty create no mapper. Both providers are installed DISABLED and never touch the demo OpenLDAP federation.",
+ "roles": {
+  "hub-admin":       {"ad_group": "CSIR-DevHub-Admins",          "entra_group_id": ""},
+  "image-publisher": {"ad_group": "CSIR-DevHub-ImagePublishers", "entra_group_id": ""},
+  "project-owner":   {"ad_group": "CSIR-DevHub-ProjectOwners",   "entra_group_id": ""},
+  "engineer":        {"ad_group": "CSIR-DevHub-Engineers",       "entra_group_id": ""},
+  "auditor":         {"ad_group": "CSIR-DevHub-Auditors",        "entra_group_id": ""},
+  "guest":           {"ad_group": "CSIR-DevHub-Guests",          "entra_group_id": ""}
+ },
+ "ad": {
+  "_comment": "Active Directory LDAP user federation. Secrets: AD_URL (ldaps://dc01.csir.co.za:636), AD_BIND_DN, AD_BIND_PASSWORD in secrets/devhub.env; DNs below (or AD_USERS_DN / AD_GROUPS_DN).",
+  "users_dn": "OU=Users,DC=csir,DC=co,DC=za",
+  "groups_dn": "OU=Groups,DC=csir,DC=co,DC=za",
+  "user_filter": "(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
+  "kc_group_path": "/csir-ad"
+ },
+ "entra": {
+  "_comment": "Entra ID (Azure AD) OIDC identity provider, single tenant. Secrets: ENTRA_TENANT_ID, ENTRA_CLIENT_ID, ENTRA_CLIENT_SECRET. App registration: redirect URI <keycloak>/realms/csir/broker/entra-id/endpoint, ID token 'groups' claim (security groups) enabled.",
+  "display_name": "CSIR Microsoft account (Entra ID)",
+  "require_local_otp": true
+ }
+}
