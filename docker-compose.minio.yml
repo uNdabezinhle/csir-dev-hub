@@ -1,0 +1,39 @@
+# Overlay: MinIO S3-compatible object storage (MINIO_ENABLED=true) - the off-site target for scripts/backup.sh in the PoC.
+# Production: point BACKUP_S3_ENDPOINT at a MinIO/S3 bucket in ANOTHER site/DC (or AWS S3 af-south-1) instead; the
+# in-stack MinIO only proves the upload/verify/restore path. API 127.0.0.1:9000 (+ https://minio.<domain> console via
+# the proxy). Images: Chainguard builds (the minio/minio Docker Hub image is no longer published).
+# minio-init (one-shot) creates the backup bucket (versioned, ILM expiry), a least-privilege backup user/policy.
+services:
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-devhub-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run scripts/gen-secrets.sh}
+      MINIO_PROMETHEUS_AUTH_TYPE: public
+      MINIO_BROWSER_REDIRECT_URL: https://minio.${DEVHUB_DOMAIN:-devhub.local}
+    ports: ["127.0.0.1:${MINIO_PORT:-9000}:9000"]
+    volumes: [minio-data:/data]
+    healthcheck:
+      test: ["CMD", "/usr/bin/minio", "--version"]
+      interval: 30s
+    mem_limit: 384m
+    networks: [core]
+  minio-init:
+    image: cgr.dev/chainguard/minio-client:latest-dev   # -dev variant ships /bin/sh for the init script
+    depends_on: [minio]
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init/minio-init.sh"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-devhub-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-csir-backups}
+      BACKUP_S3_ACCESS_KEY: ${BACKUP_S3_ACCESS_KEY:-}
+      BACKUP_S3_SECRET_KEY: ${BACKUP_S3_SECRET_KEY:-}
+      BACKUP_S3_RETENTION_DAYS: ${BACKUP_S3_RETENTION_DAYS:-35}
+    volumes: [./stack/minio/minio-init.sh:/init/minio-init.sh:ro]
+    networks: [core]
+
+volumes:
+  minio-data:

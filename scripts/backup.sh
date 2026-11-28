@@ -5,7 +5,8 @@
 # Requires BACKUP_PASSPHRASE. Writes manifest.json (sha256 per file) and $BACKUP_DIR/status.json
 # (shown in the portal), then applies the retention policy.
 #   scripts/backup.sh [--with-vms] [--no-volumes] [--no-retention]
-# Env (.env): BACKUP_DIR (default /workspace/csir-backups), BACKUP_KEEP_DAILY (7), BACKUP_KEEP_WEEKLY (4)
+# Env (.env): BACKUP_DIR (default /workspace/csir-backups), BACKUP_KEEP_DAILY (7), BACKUP_KEEP_WEEKLY (4),
+#   BACKUP_S3_ENDPOINT/BUCKET/PREFIX -> off-site copy + verification via scripts/offsite.sh (status.json "offsite")
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -107,6 +108,19 @@ if [ -n "${RESTIC_REPOSITORY:-}" ]; then
   status replication=ok
 fi
 
+# ---- Off-site copy (S3-compatible: MinIO in the stack, or MinIO/S3 at another site) - BACKUP_S3_ENDPOINT in .env
+if [ -n "${BACKUP_S3_ENDPOINT:-$(envget BACKUP_S3_ENDPOINT .env)}" ]; then
+  status offsite=running
+  log "off-site upload + verify"
+  if R=$(scripts/offsite.sh push "$DEST" 2>&1 | tail -1); then
+    status offsite=ok offsite_detail="$R" offsite_at="$(date '+%Y-%m-%d %H:%M %Z')"; log "off-site ok: $R"
+  else
+    status offsite=failed offsite_detail="$R"; log "off-site FAILED: $R"   # alert DevHubBackupOffsiteFailed; local set still ok
+  fi
+else
+  status offsite=disabled
+fi
+
 # ---- Retention: newest backup per day for KEEP_DAILY days + newest per ISO week for KEEP_WEEKLY weeks
 if [ $RETENTION = 1 ]; then
   python3 - "$BACKUP_DIR" "$KEEP_DAILY" "$KEEP_WEEKLY" <<'PY'
@@ -124,4 +138,4 @@ for s in sets:
 print(f"[backup] retention: keeping {len(keep)} set(s) (daily={kd}, weekly={kw})")
 PY
 fi
-status status=ok finished_at="$(date '+%Y-%m-%d %H:%M %Z')" path="$DEST" size="$SIZE" seconds="$EL" with_vms="$WITH_VMS"
+status status=ok finished_at="$(date '+%Y-%m-%d %H:%M %Z')" last_success_epoch="$(date +%s)" path="$DEST" size="$SIZE" seconds="$EL" with_vms="$WITH_VMS"
