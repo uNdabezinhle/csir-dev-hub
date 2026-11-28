@@ -18,7 +18,7 @@
 # The token is passed via a chmod-600 ssh config in secrets/ and an empty-password askpass; never on the command line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export DOCKER_HOST="${DOCKER_HOST:-tcp://127.0.0.1:2375}"
+[ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 set -a; . ./.env; set +a
 LOG=logs-tunnel; mkdir -p "$LOG"
 PINGGY_TOKEN=$(grep -E '^PINGGY_TOKEN=' secrets/devhub.env 2>/dev/null | cut -d= -f2- || true)

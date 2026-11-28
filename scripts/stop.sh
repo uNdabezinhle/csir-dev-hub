@@ -3,7 +3,7 @@
 # Usage: scripts/stop.sh [--workspaces]   (--workspaces also stops all running Coder workspaces first)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export DOCKER_HOST="${DOCKER_HOST:-tcp://127.0.0.1:2375}"
+[ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 if [ "${1:-}" = "--workspaces" ] && command -v coder >/dev/null; then
   coder list --all -o json 2>/dev/null | python3 -c 'import json,sys
 for w in json.load(sys.stdin):

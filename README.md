@@ -87,8 +87,9 @@ docs/                         auth-mfa, ide-options, guacamole-rdp, annex-mappin
 - `/dev/kvm` with working (nested) virtualisation for Windows VMs. Linux VMs also run without it, using QEMU TCG
   (`KVM_ACCEL=tcg`, the PoC default).
 - The `coder` CLI (matching v2.38) for pushing templates, and Terraform 1.14 for local validation.
-- On this PoC box the Docker daemon is at `DOCKER_HOST=tcp://127.0.0.1:2375`, and the scripts default to it.
-  Elsewhere, export `DOCKER_HOST=unix:///var/run/docker.sock`.
+- The scripts use `DOCKER_HOST` if set, else `/var/run/docker.sock` when present, else `tcp://127.0.0.1:2375` (the original
+  PoC box sidecar). After a PoC box refresh, run `./scripts/box-docker.sh` first: it installs Docker Engine, keeps its data
+  under `/workspace/docker-data` and applies the box-specific fixes (iptables-legacy, rshared `/`).
 
 ## Start / stop
 

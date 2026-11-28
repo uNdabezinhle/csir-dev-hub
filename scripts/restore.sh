@@ -11,7 +11,7 @@
 #       Stop the consumers first (e.g. ./scripts/dc.sh stop coder for postgres:coder).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export DOCKER_HOST="${DOCKER_HOST:-tcp://127.0.0.1:2375}"
+[ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 envget(){ grep -E "^$1=" "$2" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 BACKUP_DIR=${BACKUP_DIR:-$(envget BACKUP_DIR .env)}; BACKUP_DIR=${BACKUP_DIR:-/workspace/csir-backups}
 PG=csir-devhub-postgres-1; LDAP=csir-devhub-openldap-1; PORTAL=csir-devhub-portal-1; PGUSER=coder

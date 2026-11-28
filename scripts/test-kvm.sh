@@ -4,7 +4,7 @@
 # checks the DHCP lease, then destroys everything.  Usage: scripts/test-kvm.sh [timeout_s]
 set -uo pipefail
 cd "$(dirname "$0")/.."
-export DOCKER_HOST="${DOCKER_HOST:-tcp://127.0.0.1:2375}"
+[ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 LV=csir-devhub-libvirt-1; VM=csir-kvm-smoke; TMO=${1:-900}; pass=0; fail=0
 ok(){ echo "PASS $*"; pass=$((pass+1)); }; ko(){ echo "FAIL $*"; fail=$((fail+1)); }
 x(){ docker exec "$LV" bash -c "$*"; }

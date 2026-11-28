@@ -2,7 +2,7 @@
 # Build the workspace images used by the Coder templates. Usage: scripts/build-images.sh [server|desktop|kali|all]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export DOCKER_HOST="${DOCKER_HOST:-tcp://127.0.0.1:2375}"
+[ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 what="${1:-all}"
 b() { echo "==> docker build $*"; docker build -q "$@" >/dev/null; }
 if [[ $what == all || $what == server ]]; then

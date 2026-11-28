@@ -5,7 +5,7 @@
 # VM workspaces use copy-on-write overlays on top of these volumes (base_volume_name in templates/ubuntu-vm).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export DOCKER_HOST="${DOCKER_HOST:-tcp://127.0.0.1:2375}"
+[ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 LV=csir-devhub-libvirt-1
 if [ "${1:-}" = "--file" ]; then
   src="$2"; name="$3"

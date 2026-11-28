@@ -7,7 +7,7 @@
 set -euo pipefail
 PY=${PYTHON:-python3}   # Windows/Git Bash: start-desktop.ps1 sets PYTHON=python
 cd "$(dirname "$0")/.."
-export DOCKER_HOST="${DOCKER_HOST:-tcp://127.0.0.1:2375}"
+[ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 [ -f .env ] || cp .env.example .env
 ./scripts/gen-secrets.sh >/dev/null
 set -a; . ./.env; set +a

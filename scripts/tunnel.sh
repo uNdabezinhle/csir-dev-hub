@@ -7,7 +7,7 @@
 # For stable hostnames use a named tunnel (docs/public-access.md). Never prints secrets.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export DOCKER_HOST="${DOCKER_HOST:-tcp://127.0.0.1:2375}"
+[ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 export PATH="$PWD/tools-bin:$PATH"
 set -a; . ./.env; set +a
 LOG=logs-tunnel; mkdir -p "$LOG"

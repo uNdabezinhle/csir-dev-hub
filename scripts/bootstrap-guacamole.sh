@@ -4,7 +4,7 @@
 set -euo pipefail
 PY=${PYTHON:-python3}
 cd "$(dirname "$0")/.."
-export DOCKER_HOST="${DOCKER_HOST:-tcp://127.0.0.1:2375}"
+[ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 set -a; . ./.env; . ./secrets/devhub.env; set +a
 PG=$(docker ps -qf label=com.docker.compose.service=postgres -f label=com.docker.compose.project=csir-devhub)
 psql() { docker exec -i "$PG" psql -v ON_ERROR_STOP=1 -U coder -d "${1:-coder}" -qtA; }
