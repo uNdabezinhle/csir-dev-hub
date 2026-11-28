@@ -40,6 +40,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\devhub.ps1 scripts/test-mfa.p
 | Grafana | http://localhost:3001 | `admin` / `GRAFANA_ADMIN_PASSWORD` |
 | Prometheus | http://localhost:9090 | - |
 | Guacamole | http://localhost:8089/guacamole/ | via portal RDP button; `guacadmin` / `GUACADMIN_PASSWORD` |
+| Requests and approvals | http://localhost:8088/requests | portal login |
+| Alert inbox | http://localhost:8088/admin/alerts | portal admin |
+| Alertmanager | http://localhost:9093 | - (`ALERTING_ENABLED`) |
+| Audit and security logs | Grafana -> Dashboards -> "CSIR Dev Hub - Audit & Security" | Grafana login (`LOGGING_ENABLED`) |
+| Cost and idle dashboards | Grafana -> Dashboards (cost / usage) | Grafana login |
+| Registry | `localhost:5000` (`docker push localhost:5000/<repo>:<tag>`) | `REGISTRY_USER` / `REGISTRY_PASSWORD` (`REGISTRY_ENABLED`) |
+| MinIO S3 API (off-site backup target) | http://127.0.0.1:9000 | `BACKUP_S3_ACCESS_KEY` / `BACKUP_S3_SECRET_KEY` (`MINIO_ENABLED`) |
 
 SSO demo users (LDAP, forced TOTP enrolment on first login): see `identity/roles.json`; password `LDAP_DEMO_PASSWORD`.
 All keys are in `secrets\devhub.env` (never committed).
@@ -57,11 +64,63 @@ All keys are in `secrets\devhub.env` (never committed).
 - `scripts/devhub.ps1` sets `DOCKER_HOST` from the active Docker context, `PYTHON`, UTF-8 Python I/O and excludes container paths
   (`/var`, `/tmp`, ...) from MSYS path conversion before calling the bash/python scripts.
 
+## Roadmap features on the laptop (release 1a55a13 and later)
+`start-desktop.ps1` upgrades an existing install in place: it appends the new settings from `.env.desktop.example` to
+`.env` (existing values are never changed), tops up `secrets\devhub.env` with the new keys (registry, MinIO, off-site
+backup, alert webhook, backup passphrase - values are generated, never printed), creates `secrets\registry.htpasswd`,
+builds the extra workspace images and pushes their templates. Volumes, users and running workspaces are kept.
+
+| Feature | Laptop | Switch |
+|---|---|---|
+| Requests, approvals, auto-provision, TTL clean-up | on (built into the portal) | - |
+| Idle auto-shutdown, cost and usage metrics/dashboards | on (built in) | - |
+| Registry + Trivy scan-on-push | on | `REGISTRY_ENABLED` |
+| Loki + Alloy audit logs, retention, dashboard | on | `LOGGING_ENABLED`, `LOG_RETENTION_HOURS` |
+| Alertmanager + alert rules, portal alert inbox | on (no e-mail/Teams: no SMTP/webhook configured) | `ALERTING_ENABLED` |
+| MinIO off-site backup (`scripts/backup.sh` uploads and verifies) | on | `MINIO_ENABLED`, `BACKUP_S3_ENDPOINT` |
+| Templates `jupyter` (CPU), `dotnet-java`, `embedded-arm` | on (images built on first start) | `DESKTOP_EXTRA_TEMPLATES` |
+| Caddy TLS proxy on 80/443 | **off** (needs Windows changes, see below) | `PROXY_ENABLED` |
+| KVM / Windows / Windows 11 templates, Kali | **off** | - |
+| Jupyter GPU option, AD/Entra sign-in, k3s scale-out | not applicable on a laptop (need a GPU / CSIR directory / cluster) | - |
+
+### Memory (Docker Desktop VM is capped by `.wslconfig`)
+Measure with `docker stats --no-stream`. The extra services cost roughly: Loki + Alloy 0.4-0.6 GB (the heavy ones), MinIO
+~0.15 GB, registry and Alertmanager ~0.05 GB each. If the 8 GB cap is tight, set `LOGGING_ENABLED=false` (and/or
+`MINIO_ENABLED=false`) in `.env` and run `devhub.ps1 scripts/dc.sh up -d --remove-orphans`. Do not change `.wslconfig`
+without deciding to: raising it needs `wsl --shutdown` and a Docker Desktop restart.
+
+### Backup with off-site copy
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\devhub.ps1 scripts/backup.sh          # local set + MinIO copy + verification
+powershell -ExecutionPolicy Bypass -File .\scripts\devhub.ps1 scripts/offsite.sh list
+powershell -ExecutionPolicy Bypass -File .\scripts\devhub.ps1 scripts/restore.sh latest --verify
+```
+Backups go to `..\csir-backups` (next to the repo). MinIO runs on the same laptop, so on a laptop it only proves the
+path; point `BACKUP_S3_ENDPOINT` at storage in another place for a real off-site copy. Keep `BACKUP_PASSPHRASE` (in
+`secrets\devhub.env`) somewhere safe: backups cannot be decrypted without it.
+
+### Registry login
+`start-desktop.ps1` runs `docker login localhost:5000` with `REGISTRY_USER` (Docker stores it in its normal credential
+store). Then: `docker tag alpine:3.20 localhost:5000/demo/alpine:1; docker push localhost:5000/demo/alpine:1` and watch the
+scan in the portal (Admin -> Images).
+
+### Optional: Caddy TLS front door (`*.devhub.local`) - not enabled, needs your approval
+These are Windows-level changes the scripts never make for you:
+1. Add to `C:\Windows\System32\drivers\etc\hosts` (as administrator):
+   `127.0.0.1 portal.devhub.local coder.devhub.local sso.devhub.local grafana.devhub.local guac.devhub.local registry.devhub.local minio.devhub.local`
+2. Free ports 80 and 443, set `PROXY_ENABLED=true` and `DEVHUB_DOMAIN=devhub.local` in `.env`, then start again.
+3. Trust Caddy's local CA: export `caddy/data/caddy/pki/authorities/local/root.crt` from the proxy container and import it into
+   "Trusted Root Certification Authorities" (browsers) - or accept the browser warning.
+Note: with `HOST_IP=localhost` the SSO issuer stays `http://localhost:8080/realms/csir`; the proxy hostnames are for the
+portal, Grafana, registry and MinIO. Keep using the localhost URLs for SSO.
+
 ## Verify
 ```powershell
 cd D:\CSIR\Projects\devhub
 powershell -ExecutionPolicy Bypass -File .\scripts\devhub.ps1 scripts/test-mfa.py      # Keycloak forced TOTP -> Coder OIDC
 powershell -ExecutionPolicy Bypass -File .\scripts\devhub.ps1 scripts/test-portal.py   # portal e2e (KVM checks SKIP)
+# roadmap services (registry push + scan, Loki, Alertmanager, MinIO, Grafana, Prometheus; sections skip when their flag is off)
+powershell -ExecutionPolicy Bypass -File .\scripts\devhub.ps1 scripts/test-roadmap.py
 # brokered RDP needs websocket-client: keep it in a repo-local venv
 python -m venv .venv; .\.venv\Scripts\python.exe -m pip install websocket-client
 powershell -ExecutionPolicy Bypass -File .\scripts\devhub.ps1 scripts/bootstrap-coder.py --create admin/demo-desktop:ubuntu-desktop
@@ -78,6 +137,6 @@ Notes: Keycloak marks its cookies `Secure` on `http://localhost` (browsers accep
 
 ## Limits vs the server deployment
 - No KVM/libvirt (VM and Windows templates), no public tunnel, no systemd backup timers (run `scripts/backup.sh` by hand
-  through `devhub.ps1`).
+  through `devhub.ps1`, or schedule it with Windows Task Scheduler yourself).
 - Single machine, laptop-sized: keep workspaces at 1-2 vCPU / 1-2 GB.
 - Remove everything including data: `devhub.ps1 scripts/dc.sh down -v` (destructive), then delete `secrets\devhub.env`.

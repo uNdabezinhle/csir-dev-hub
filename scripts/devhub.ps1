@@ -39,6 +39,18 @@ $cmd = $args[0]; $rest = @($args | Select-Object -Skip 1)
 switch ($cmd) {
   'start' {
     if (-not (Test-Path .env)) { Copy-Item .env.desktop.example .env; Write-Host 'created .env from .env.desktop.example' }
+    else {
+      # Upgrade: append settings that are new in .env.desktop.example; never change or remove existing ones.
+      $have = @{}; foreach ($l in Get-Content .env) { if ($l -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=') { $have[$Matches[1]] = $true } }
+      $add = @(); foreach ($l in Get-Content .env.desktop.example) {
+        if ($l -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=' -and -not $have.ContainsKey($Matches[1])) { $add += $l }
+      }
+      if ($add.Count) {
+        $nl = "`n"   # LF: .env is sourced by bash
+        [IO.File]::AppendAllText((Join-Path $Root '.env'), $nl + '# added by devhub.ps1 start (new in .env.desktop.example)' + $nl + ($add -join $nl) + $nl)
+        Write-Host ("added {0} new setting(s) to .env" -f $add.Count)
+      }
+    }
     New-Item -ItemType Directory -Force secrets | Out-Null
     & $Bash scripts/gen-secrets.sh; if ($LASTEXITCODE) { exit $LASTEXITCODE }
     Lock-Secrets

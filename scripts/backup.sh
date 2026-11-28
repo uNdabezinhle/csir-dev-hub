@@ -8,6 +8,7 @@
 # Env (.env): BACKUP_DIR (default /workspace/csir-backups), BACKUP_KEEP_DAILY (7), BACKUP_KEEP_WEEKLY (4),
 #   BACKUP_S3_ENDPOINT/BUCKET/PREFIX -> off-site copy + verification via scripts/offsite.sh (status.json "offsite")
 set -euo pipefail
+PY=${PYTHON:-python3}   # Windows/Git Bash: devhub.ps1 sets PYTHON
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 [ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
@@ -30,7 +31,7 @@ PG=csir-devhub-postgres-1; LDAP=csir-devhub-openldap-1; PORTAL=csir-devhub-porta
 STAMP=$(date +%Y%m%d-%H%M%S); DEST="$BACKUP_DIR/$STAMP"; T0=$(date +%s)
 umask 077; mkdir -p "$DEST"/{postgres,ldap,portal,volumes,config}; chmod 700 "$BACKUP_DIR" "$DEST"
 log(){ echo "[backup $(date +%H:%M:%S)] $*"; }
-status(){ python3 - "$BACKUP_DIR/status.json" "$@" <<'PY'
+status(){ "$PY" - "$BACKUP_DIR/status.json" "$@" <<'PY'
 import json, sys, os
 f = sys.argv[1]; d = {}
 try: d = json.load(open(f))
@@ -83,7 +84,7 @@ tar czf "$DEST/config/config.tar.gz" --exclude='.terraform' --exclude='__pycache
 tar czf - secrets | BP="$PASS" openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BP -out "$DEST/config/secrets.tar.gz.enc"
 
 # ---- Manifest
-python3 - "$DEST" <<'PY'
+"$PY" - "$DEST" <<'PY'
 import hashlib, json, os, sys, subprocess, time
 d = sys.argv[1]; files = {}
 for root, _, fs in os.walk(d):
@@ -123,7 +124,7 @@ fi
 
 # ---- Retention: newest backup per day for KEEP_DAILY days + newest per ISO week for KEEP_WEEKLY weeks
 if [ $RETENTION = 1 ]; then
-  python3 - "$BACKUP_DIR" "$KEEP_DAILY" "$KEEP_WEEKLY" <<'PY'
+  "$PY" - "$BACKUP_DIR" "$KEEP_DAILY" "$KEEP_WEEKLY" <<'PY'
 import os, re, sys, shutil, datetime as dt
 root, kd, kw = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 sets = sorted([d for d in os.listdir(root) if re.match(r"^\d{8}-\d{6}$", d)], reverse=True)

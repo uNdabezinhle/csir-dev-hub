@@ -14,18 +14,26 @@ set -a; . ./.env; set +a
 H=${HOST_IP:-127.0.0.1}
 wait_url() { for _ in $(seq 1 200); do curl -sf -m 5 -o /dev/null "$1" && return 0; sleep 3; done; echo "timeout waiting for $1" >&2; return 1; }
 
+# Internal registry: its htpasswd file must exist before the container starts (else Docker creates a directory there)
+if [ "${REGISTRY_ENABLED:-false}" = "true" ] && [ ! -s secrets/registry.htpasswd ]; then
+  echo "==> registry credentials (htpasswd)"
+  ./scripts/dc.sh build portal >/dev/null
+  ./scripts/bootstrap-registry.sh
+fi
 echo "==> compose up"
 ./scripts/dc.sh up -d --build
+if [ "${REGISTRY_ENABLED:-false}" = "true" ]; then ./scripts/bootstrap-registry.sh; fi   # docker login once the registry answers
 wait_url "http://127.0.0.1:${CODER_PORT:-3000}/healthz"
 wait_url "http://127.0.0.1:${KEYCLOAK_PORT:-8080}/realms/master"
 
 if [ "${DESKTOP_MODE:-false}" = "true" ]; then
-  echo "==> workspace images (Docker Desktop: ${DESKTOP_TEMPLATES:-ubuntu-server}; built once)"
-  for t in ${DESKTOP_TEMPLATES:-ubuntu-server}; do
+  echo "==> workspace images (Docker Desktop: ${DESKTOP_TEMPLATES:-ubuntu-server} ${DESKTOP_EXTRA_TEMPLATES:-}; built once)"
+  for t in ${DESKTOP_TEMPLATES:-ubuntu-server} ${DESKTOP_EXTRA_TEMPLATES:-}; do
     case $t in
       ubuntu-server)  img=csir-devhub/ubuntu-server:24.04;  args=(--build-arg UBUNTU_VERSION=24.04 images/ubuntu-server) ;;
       ubuntu-desktop) img=csir-devhub/ubuntu-desktop:24.04; args=(--build-arg UBUNTU_VERSION=24.04 images/ubuntu-desktop) ;;
       kali)           img=csir-devhub/kali:rolling;         args=(images/kali) ;;
+      jupyter|dotnet-java|embedded-arm) img=csir-devhub/$t:24.04; args=(images/$t) ;;   # FROM ubuntu-server:24.04 (list it first)
       *) continue ;;
     esac
     docker image inspect "$img" >/dev/null 2>&1 && { echo "   $img present"; continue; }
@@ -53,7 +61,7 @@ if command -v coder >/dev/null && coder whoami >/dev/null 2>&1; then
   done
 elif [ "${DESKTOP_MODE:-false}" = "true" ]; then
   echo "==> pushing Coder templates (coder CLI inside the coder container)"
-  $PY scripts/bootstrap-coder.py --push ${DESKTOP_TEMPLATES:-ubuntu-server} --create admin/demo-ubuntu:ubuntu-server
+  $PY scripts/bootstrap-coder.py --push ${DESKTOP_TEMPLATES:-ubuntu-server} ${DESKTOP_EXTRA_TEMPLATES:-} --create admin/demo-ubuntu:ubuntu-server
 else
   echo "   (coder CLI not logged in; skip template push: coder login http://$H:${CODER_PORT:-3000})"
 fi
@@ -69,4 +77,9 @@ Grafana        http://$H:${GRAFANA_PORT:-3001}
 Prometheus     http://$H:${PROMETHEUS_PORT:-9090}
 Guacamole      http://$H:${GUACAMOLE_PORT:-8089}/guacamole/
 Credentials    secrets/devhub.env (chmod 600)
+Requests       http://$H:${ADMIN_CONSOLE_PORT:-8088}/requests
 URLS
+if [ "${REGISTRY_ENABLED:-false}" = "true" ]; then echo "Registry       localhost:${REGISTRY_PORT:-5000}  (docker push; Trivy scan-on-push; user/password in secrets/devhub.env)"; fi
+if [ "${ALERTING_ENABLED:-false}" = "true" ]; then echo "Alertmanager   http://$H:${ALERTMANAGER_PORT:-9093}  (alerts also in the portal: /admin/alerts)"; fi
+if [ "${MINIO_ENABLED:-false}" = "true" ]; then echo "MinIO S3       http://127.0.0.1:${MINIO_PORT:-9000}  (off-site backup target; bucket ${BACKUP_S3_BUCKET:-csir-backups})"; fi
+if [ "${LOGGING_ENABLED:-false}" = "true" ]; then echo "Audit logs     Grafana -> Dashboards -> CSIR Dev Hub - Audit & Security (Loki)"; fi

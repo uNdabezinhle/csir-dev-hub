@@ -7,6 +7,7 @@
 # BACKUP_S3_PREFIX (default devhub); secrets/devhub.env BACKUP_S3_ACCESS_KEY / BACKUP_S3_SECRET_KEY.
 # Uses the MinIO client in a throw-away container (credentials passed by env, never on the command line).
 set -euo pipefail
+PY=${PYTHON:-python3}   # Windows/Git Bash: devhub.ps1 sets PYTHON
 cd "$(dirname "$0")/.."
 [ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 envget(){ grep -E "^$1=" "$2" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
@@ -21,15 +22,19 @@ MC_IMAGE=${MC_IMAGE:-cgr.dev/chainguard/minio-client:latest}
 [ -n "$AK" ] && [ -n "$SK" ] || { echo "offsite: BACKUP_S3_ACCESS_KEY/BACKUP_S3_SECRET_KEY missing in secrets/devhub.env"; exit 2; }
 export MC_HOST_offsite="${EP%%://*}://${AK}:${SK}@${EP#*://}"
 NET=(); docker network inspect csir-devhub-core >/dev/null 2>&1 && NET=(--network csir-devhub-core)
-mc(){ local vol="$1"; shift; docker run --rm --user 0 "${NET[@]}" -e MC_HOST_offsite -e HOME=/tmp $vol "$MC_IMAGE" "$@"; }
+# Git Bash on Windows: pass Windows-style host paths to docker and stop MSYS rewriting container paths (/src, /dst)
+hostpath(){ if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
+mc(){ local vol="$1"; shift; MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm --user 0 "${NET[@]}" -e MC_HOST_offsite -e HOME=/tmp $vol "$MC_IMAGE" "$@"; }
 T="offsite/$BUCKET/$PREFIX"
 
 case "${1:-}" in
 push)
   SRC=$(cd "${2:?backup dir}" && pwd); STAMP=$(basename "$SRC")
-  mc "-v $SRC:/src:ro" mirror --quiet --overwrite /src "$T/$STAMP" >/dev/null
+  mc "-v $(hostpath "$SRC"):/src:ro" mirror --quiet --overwrite /src "$T/$STAMP" >/dev/null
   # verify: every local file present remotely with the same size; manifest round-trips byte-identical
-  python3 - "$SRC" <(mc "" ls --recursive --json "$T/$STAMP/") <(mc "" cat "$T/$STAMP/manifest.json") <<'PY'
+  TMPD=$(mktemp -d); trap 'rm -rf "$TMPD"' EXIT   # temp files, not <(...): Windows Python cannot open /dev/fd/N
+  mc "" ls --recursive --json "$T/$STAMP/" > "$TMPD/ls.json"; mc "" cat "$T/$STAMP/manifest.json" > "$TMPD/manifest.json"
+  "$PY" - "$(hostpath "$SRC")" "$(hostpath "$TMPD/ls.json")" "$(hostpath "$TMPD/manifest.json")" <<'PY'
 import json, os, sys, hashlib
 src, remote, man = sys.argv[1], {}, open(sys.argv[3], "rb").read()
 for line in open(sys.argv[2]):
@@ -48,8 +53,8 @@ fetch)
   [ "$S" = latest ] && S=$(mc "" ls "$T/" | awk '{print $NF}' | tr -d / | grep -E '^[0-9]{8}-[0-9]{6}$' | sort | tail -1)
   [ -n "$S" ] || { echo "offsite: no backup sets in $T"; exit 1; }
   umask 077; mkdir -p "$BACKUP_DIR/$S"
-  mc "-v $BACKUP_DIR/$S:/dst" mirror --quiet --overwrite "$T/$S" /dst >/dev/null
-  docker run --rm -v "$BACKUP_DIR/$S:/dst" alpine:3.20 chown -R "$(id -u):$(id -g)" /dst
+  mc "-v $(hostpath "$BACKUP_DIR/$S"):/dst" mirror --quiet --overwrite "$T/$S" /dst >/dev/null
+  MSYS_NO_PATHCONV=1 docker run --rm -v "$(hostpath "$BACKUP_DIR/$S"):/dst" alpine:3.20 chown -R "$(id -u):$(id -g)" /dst
   echo "offsite: fetched $S -> $BACKUP_DIR/$S (next: scripts/restore.sh $S --verify)"
   ;;
 *) sed -n '2,7p' "$0"; exit 2 ;;

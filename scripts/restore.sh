@@ -10,6 +10,7 @@
 #       Real restore (destructive). component: postgres:<db> | portal | ldap | volume:<name> | config
 #       Stop the consumers first (e.g. ./scripts/dc.sh stop coder for postgres:coder).
 set -euo pipefail
+PY=${PYTHON:-python3}   # Windows/Git Bash: devhub.ps1 sets PYTHON
 cd "$(dirname "$0")/.."
 [ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
 envget(){ grep -E "^$1=" "$2" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
@@ -31,7 +32,7 @@ decrypt(){
 
 if [ "$MODE" = --verify ]; then
   echo "== verify $(basename "$B")"
-  python3 - "$B" <<'PY' || { ko "R1 manifest verification failed"; exit 1; }
+  "$PY" - "$B" <<'PY' || { ko "R1 manifest verification failed"; exit 1; }
 import hashlib, json, pathlib, sys
 d = pathlib.Path(sys.argv[1]).resolve()
 m = json.loads((d / "manifest.json").read_text())
@@ -86,7 +87,7 @@ print(ic, *[f'{t}={c.execute(f\"select count(*) from {t}\").fetchone()[0]}' for 
   left=$(q postgres "SELECT count(*) FROM pg_database WHERE datname LIKE 'restore_verify_%'")
   [ "$left" = 0 ] && ok "R8 scratch databases dropped" || ko "R8 $left scratch DBs left"
   st=$([ $fail = 0 ] && echo ok || echo failed)
-  python3 - "$BACKUP_DIR/status.json" "$st" "$(basename "$B")" "$pass/$((pass+fail))" <<'PY'
+  "$PY" - "$BACKUP_DIR/status.json" "$st" "$(basename "$B")" "$pass/$((pass+fail))" <<'PY'
 import json, sys, time, os
 f = sys.argv[1]
 try: d = json.load(open(f))
