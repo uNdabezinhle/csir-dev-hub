@@ -1,0 +1,56 @@
+# Single-node MinIO for the CNPG barman target inside the cluster (pilot scale). For production use the MinIO Operator
+# (distributed, erasure-coded) or CSIR's existing S3 and point cnpg-cluster.yaml endpointURL there; keep a copy
+# off-site with scripts/offsite.sh / mc mirror. Root credentials come from secret minio-root (not in this repo).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: minio
+  namespace: csir-devhub
+  labels: {app: minio}
+spec:
+  serviceName: minio
+  replicas: 1
+  selector:
+    matchLabels: {app: minio}
+  template:
+    metadata:
+      labels: {app: minio}
+    spec:
+      securityContext: {runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532}
+      containers:
+        - name: minio
+          image: cgr.dev/chainguard/minio:latest
+          args: ["server", "/data", "--console-address", ":9001"]
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom: {secretKeyRef: {name: minio-root, key: MINIO_ROOT_USER}}
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom: {secretKeyRef: {name: minio-root, key: MINIO_ROOT_PASSWORD}}
+          ports:
+            - {name: s3, containerPort: 9000}
+            - {name: console, containerPort: 9001}
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: 9000}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 500Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: csir-devhub
+spec:
+  selector: {app: minio}
+  ports:
+    - {name: s3, port: 9000, targetPort: s3}

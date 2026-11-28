@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: csir-devhub
+  labels:
+    app.kubernetes.io/part-of: csir-devhub
+    pod-security.kubernetes.io/enforce: baseline
+---
+# Workspaces run in their own namespace so quotas/network policy can be applied separately from the control plane.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: csir-workspaces
+  labels:
+    app.kubernetes.io/part-of: csir-devhub
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: workspaces
+  namespace: csir-workspaces
+spec:
+  hard:
+    requests.cpu: "64"
+    requests.memory: 256Gi
+    limits.cpu: "128"
+    limits.memory: 384Gi
+    persistentvolumeclaims: "200"
+    requests.storage: 10Ti

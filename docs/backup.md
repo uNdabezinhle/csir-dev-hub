@@ -101,3 +101,21 @@ systemctl list-timers csir-devhub-backup.timer
 ```
 30 1 * * * cd /opt/csir-devhub && scripts/backup.sh >> /var/log/csir-devhub-backup.log 2>&1 && scripts/restore.sh latest --verify >> /var/log/csir-devhub-backup.log 2>&1
 ```
+
+## Off-site copies: S3 / MinIO
+
+`docker-compose.minio.yml` (`MINIO_ENABLED=true`) runs MinIO (S3 API on 127.0.0.1:9000, console behind the proxy as
+`https://minio.<domain>`) and creates the bucket `BACKUP_S3_BUCKET` plus a least-privilege backup user. With
+`BACKUP_S3_ENDPOINT` set (`http://minio:9000` in the PoC; MinIO/S3 at another site in production), `scripts/backup.sh`
+uploads each completed set with `scripts/offsite.sh push` and verifies it (object count, bytes, manifest sha256). The result goes to
+`status.json` (`offsite`) and the metric `devhub_backup_offsite_ok`, which feeds the `DevHubBackupOffsiteFailed` alert. Objects older than
+`BACKUP_S3_RETENTION_DAYS` are expired.
+
+```bash
+scripts/offsite.sh list                  # sets in the bucket
+scripts/offsite.sh fetch latest          # download into $BACKUP_DIR
+scripts/restore.sh <stamp> --verify      # restore test from the S3 copy
+```
+
+PoC result (2026-11-28): backup -> MinIO verified (27 objects); fetch from S3 + `restore.sh --verify` 10/10. The in-stack MinIO shares the host,
+so for real off-site protection point the endpoint at another site.

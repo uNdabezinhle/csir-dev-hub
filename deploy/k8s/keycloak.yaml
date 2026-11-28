@@ -1,0 +1,70 @@
+# Keycloak 26.4, 2 replicas (Infinispan cache over the kubernetes DNS_PING stack) on the CNPG keycloak database.
+# Import the realm with scripts/bootstrap-identity.py pointed at https://sso.<domain> after first start.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: csir-devhub
+  labels: {app: keycloak}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: keycloak}
+  template:
+    metadata:
+      labels: {app: keycloak}
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4
+          args: ["start"]
+          env:
+            - {name: KC_DB, value: postgres}
+            - {name: KC_DB_URL, value: "jdbc:postgresql://devhub-pg-rw.csir-devhub.svc:5432/keycloak"}
+            - name: KC_DB_USERNAME
+              valueFrom: {secretKeyRef: {name: devhub-pg-keycloak, key: username}}
+            - name: KC_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: devhub-pg-keycloak, key: password}}
+            - {name: KC_HOSTNAME, value: "https://sso.devhub.example.ac.za"}
+            - {name: KC_HTTP_ENABLED, value: "true"}
+            - {name: KC_PROXY_HEADERS, value: xforwarded}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: KC_METRICS_ENABLED, value: "true"}
+            - {name: KC_CACHE_STACK, value: kubernetes}
+            - {name: JAVA_OPTS_APPEND, value: "-Djgroups.dns.query=keycloak-headless.csir-devhub.svc.cluster.local"}
+          envFrom:
+            - secretRef: {name: keycloak-admin}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: mgmt, containerPort: 9000}
+            - {name: jgroups, containerPort: 7800}
+          readinessProbe:
+            httpGet: {path: /health/ready, port: 9000}
+          livenessProbe:
+            httpGet: {path: /health/live, port: 9000}
+            initialDelaySeconds: 60
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: csir-devhub
+spec:
+  selector: {app: keycloak}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-headless
+  namespace: csir-devhub
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: keycloak}
+  ports:
+    - {name: jgroups, port: 7800, targetPort: jgroups}

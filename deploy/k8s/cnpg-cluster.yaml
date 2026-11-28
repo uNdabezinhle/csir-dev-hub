@@ -1,0 +1,74 @@
+# CloudNativePG (operator >= 1.24 installed cluster-wide: https://cloudnative-pg.io/documentation/current/installation_upgrade/)
+# One HA Postgres 17 cluster (1 primary + 2 sync-capable replicas) hosting the coder and keycloak databases, with
+# continuous WAL archiving + base backups to S3-compatible storage (MinIO on-prem or any S3) - replaces the single
+# Postgres container + backup.sh pg_dump used on the single host.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: devhub-pg
+  namespace: csir-devhub
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:17
+  primaryUpdateStrategy: unsupervised
+  minSyncReplicas: 1
+  maxSyncReplicas: 1
+  storage:
+    size: 50Gi
+  walStorage:
+    size: 20Gi
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {memory: 4Gi}
+  postgresql:
+    parameters:
+      max_connections: "300"
+      shared_buffers: 512MB
+  bootstrap:
+    initdb:
+      database: coder
+      owner: coder           # CNPG generates secret devhub-pg-app (user/password/uri) for this owner
+  managed:
+    roles:
+      - name: keycloak
+        ensure: present
+        login: true
+        passwordSecret:
+          name: devhub-pg-keycloak
+  monitoring:
+    enablePodMonitor: true   # requires prometheus-operator; otherwise scrape :9187 on the pods
+  backup:
+    retentionPolicy: 30d
+    barmanObjectStore:
+      destinationPath: s3://devhub-pg/
+      endpointURL: http://minio.csir-devhub.svc:9000   # or https://<offsite-s3>
+      s3Credentials:
+        accessKeyId: {name: devhub-s3, key: ACCESS_KEY_ID}
+        secretAccessKey: {name: devhub-s3, key: ACCESS_SECRET_KEY}
+      wal:
+        compression: gzip
+        encryption: AES256
+      data:
+        compression: gzip
+        encryption: AES256
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: keycloak
+  namespace: csir-devhub
+spec:
+  cluster: {name: devhub-pg}
+  name: keycloak
+  owner: keycloak
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: devhub-pg-nightly
+  namespace: csir-devhub
+spec:
+  schedule: "0 0 1 * * *"    # 01:00 daily (six-field cron, seconds first)
+  backupOwnerReference: self
+  cluster: {name: devhub-pg}
+  method: barmanObjectStore

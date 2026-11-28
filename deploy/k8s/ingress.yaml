@@ -1,0 +1,24 @@
+# TLS ingress for Keycloak (Coder's ingress comes from its Helm values). Uses cert-manager with a CSIR ACME/internal-CA
+# ClusterIssuer named csir-ca; replace hosts with the real domain.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  namespace: csir-devhub
+  annotations:
+    cert-manager.io/cluster-issuer: csir-ca
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [sso.devhub.example.ac.za]
+      secretName: sso-tls
+  rules:
+    - host: sso.devhub.example.ac.za
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port: {name: http}

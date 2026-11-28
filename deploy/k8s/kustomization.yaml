@@ -1,0 +1,10 @@
+# kubectl apply -k deploy/k8s   (after installing the CNPG operator, ingress-nginx and cert-manager, and creating
+# the real secrets - secrets.example.yaml is deliberately NOT listed here). Coder itself is installed with Helm.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - cnpg-cluster.yaml
+  - keycloak.yaml
+  - ingress.yaml
+  - minio.yaml
