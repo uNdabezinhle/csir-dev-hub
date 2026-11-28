@@ -35,7 +35,16 @@ flowchart LR
   C & K & P --> PG[(PostgreSQL 17)]
   PR[Prometheus] --> C & K & P & NE[node-exporter] & CA[cAdvisor]
   GR[Grafana :3001] --> PR
+  PR --> AM[Alertmanager<br/>portal inbox, optional e-mail/webhook]
+  AL[Alloy] --> LK[(Loki: audit + security logs)] --> GR
+  RG[registry:2<br/>scan-on-push] -->|notify| P
+  BK[backup.sh] --> MN[(MinIO / S3 off-site)]
+  PX[Caddy TLS proxy :80/:443] -.-> P & C & K & GR & G & RG
+  K -.->|disabled by default| AD[AD / Entra ID]
 ```
+
+Optional overlays (roadmap, see [docs/roadmap.md](docs/roadmap.md)): reverse proxy + TLS, registry, Loki/Alloy, Alertmanager, MinIO,
+remote KVM host, AD/Entra brokering. Scale-out to Kubernetes is documented in [docs/scale-out.md](docs/scale-out.md).
 
 Each workspace gets its own Docker bridge network (`csir-ws-<owner>-<ws>`):
 - **dev:** egress allowed.
@@ -66,6 +75,10 @@ docker-compose.yml            core stack (postgres, coder, keycloak, openldap, p
 docker-compose.oidc.yml       Coder OIDC overlay (added by scripts/dc.sh once OIDC_ISSUER_URL is set)
 docker-compose.guacamole.yml  guacd + guacamole overlay (added when GUACAMOLE_ENABLED=true)
 docker-compose.kvm.yml        libvirt/QEMU overlay (added when KVM_ENABLED=true; KVM_ACCEL=tcg|kvm)
+docker-compose.{proxy,proxy-canonical,registry,logging,alerting,minio,kvm-remote}.yml
+                              roadmap overlays, each switched on by a flag in .env (PROXY_ENABLED, REGISTRY_ENABLED, ...)
+deploy/k8s/                   scale-out artifacts: Coder Helm values, CloudNativePG, Keycloak, MinIO (validate.sh)
+identity/brokering/           AD/Entra group -> role map (scripts/enable-idp.py)
 .env.example                  non-secret settings (copy to .env)
 secrets/                      generated secrets: devhub.env (chmod 600, git-ignored)
 identity/roles.json           six roles -> LDAP groups -> Coder roles, demo users
@@ -75,7 +88,8 @@ stack/                        postgres, prometheus, grafana, guacamole schema, l
 packer/                       golden images: ubuntu-golden (built), windows-2022 (Microsoft eval ISO; needs KVM)
 ops/systemd/                  backup service + timer
 images/                       workspace images: ubuntu-server (24.04/26.04), ubuntu-desktop, kali
-templates/                    Coder Terraform templates: ubuntu-server, ubuntu-desktop, kali, ubuntu-vm, windows-kvm
+templates/                    Coder Terraform templates: ubuntu-server, ubuntu-desktop, kali, ubuntu-vm, windows-kvm,
+                              jupyter, dotnet-java, embedded-arm, windows11-kvm
 docs/                         auth-mfa, ide-options, guacamole-rdp, annex-mapping, extending-kvm, sizing, backup,
                               licensing-images-billing
 .github/workflows/ci.yml      CI: compose config, terraform fmt/validate, hadolint, portal/libvirt/coder builds,
@@ -195,6 +209,10 @@ See [docs/annex-mapping.md](docs/annex-mapping.md).
 
 ## Further docs
 
+- [docs/roadmap.md](docs/roadmap.md): status of the 10 roadmap features (verified / built-untested / blocked) and their tests
+- [docs/reverse-proxy.md](docs/reverse-proxy.md), [registry](docs/registry.md), [logging-audit](docs/logging-audit.md) (POPIA note), [alerting](docs/alerting.md),
+  [identity-brokering](docs/identity-brokering.md), [kvm-remote](docs/kvm-remote.md), [requests-approvals](docs/requests-approvals.md),
+  [templates-roadmap](docs/templates-roadmap.md), [scale-out](docs/scale-out.md)
 - [docs/project-delivery.md](docs/project-delivery.md): native SDLC projects, external invitations, and the staging gate
 
 - [docs/research-pilot.md](docs/research-pilot.md): blueprint pilot, provisioning records, and dataset and compute readiness

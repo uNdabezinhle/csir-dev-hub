@@ -21,7 +21,8 @@ jobs:
           # dummy values only - real secrets are generated on the server by scripts/gen-secrets.sh
           for k in POSTGRES_PASSWORD KEYCLOAK_DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD LDAP_ADMIN_PASSWORD LDAP_DEMO_PASSWORD \
                    OIDC_CLIENT_SECRET GRAFANA_ADMIN_PASSWORD CODER_ADMIN_PASSWORD PORTAL_OIDC_SECRET PORTAL_SESSION_KEY \
-                   PORTAL_FERNET_KEY GUAC_JSON_SECRET GUAC_DB_PASSWORD GUACADMIN_PASSWORD CODER_SESSION_TOKEN BACKUP_PASSPHRASE; do
+                   PORTAL_FERNET_KEY GUAC_JSON_SECRET GUAC_DB_PASSWORD GUACADMIN_PASSWORD CODER_SESSION_TOKEN BACKUP_PASSPHRASE \
+                   MINIO_ROOT_PASSWORD ALERT_WEBHOOK_TOKEN REGISTRY_USER REGISTRY_PASSWORD REGISTRY_NOTIFY_TOKEN BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY; do
             echo "$k=ci-dummy" >> secrets/devhub.env
           done
           echo "OIDC_ISSUER_URL=http://keycloak.example/realms/csir" >> secrets/devhub.env
@@ -31,6 +32,23 @@ jobs:
           docker compose --env-file .env --env-file secrets/devhub.env -f docker-compose.yml -f docker-compose.oidc.yml config -q
           docker compose --env-file .env --env-file secrets/devhub.env -f docker-compose.yml -f docker-compose.oidc.yml -f docker-compose.guacamole.yml config -q
           docker compose --env-file .env --env-file secrets/devhub.env -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.kvm.yml config -q
+          for o in proxy registry logging alerting minio kvm-remote; do
+            docker compose --env-file .env --env-file secrets/devhub.env -f docker-compose.yml -f docker-compose.$o.yml config -q
+          done
+          docker compose --env-file .env --env-file secrets/devhub.env -f docker-compose.yml -f docker-compose.proxy.yml -f docker-compose.proxy-canonical.yml config -q
+      - name: Generated templates are in sync
+        run: python3 scripts/gen-templates.py --check
+
+  k8s:
+    name: Scale-out manifests (kubeconform + helm template)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | sudo tar xz -C /usr/local/bin kubeconform
+          deploy/k8s/validate.sh
 
   terraform:
     name: Terraform fmt/validate (Coder templates)
