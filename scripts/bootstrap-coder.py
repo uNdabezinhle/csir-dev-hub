@@ -4,6 +4,9 @@
   2. mints a long-lived portal service token into secrets/devhub.env (CODER_SESSION_TOKEN) if missing/invalid
   3. --push TEMPLATE...   pushes templates/<name> with the coder CLI *inside* the coder container (skips a template
                           whose workspace image is not built locally)
+     --variable k=v (repeatable) sets Terraform variables; VM templates (ubuntu-vm, windows-kvm, windows11-kvm) get
+                          libvirt_uri=<KVM_HOST_URI + key params> + domain_type=kvm automatically when a remote KVM host
+                          is enrolled (KVM_REMOTE_ENABLED=true, scripts/kvm-enrol-host.sh)
   4. --create OWNER/NAME:TEMPLATE  creates a workspace with the template defaults if it does not exist
 Never prints secrets."""
 import json, os, subprocess, sys, time, urllib.request, urllib.error
@@ -19,7 +22,21 @@ S = envfile(SECRETS); E = envfile(f"{ROOT}/.env")
 CODER = f"http://127.0.0.1:{E.get('CODER_PORT', '3000')}"
 CONTAINER = f"{E.get('COMPOSE_PROJECT_NAME', 'csir-devhub')}-coder-1"
 IMAGES = {"ubuntu-server": "csir-devhub/ubuntu-server:24.04", "ubuntu-desktop": "csir-devhub/ubuntu-desktop:24.04",
-          "kali": "csir-devhub/kali:rolling"}
+          "kali": "csir-devhub/kali:rolling", "jupyter": "csir-devhub/jupyter:24.04",
+          "dotnet-java": "csir-devhub/dotnet-java:24.04", "embedded-arm": "csir-devhub/embedded-arm:24.04"}
+VM_TEMPLATES = {"ubuntu-vm", "windows-kvm", "windows11-kvm"}
+VARIABLES = []   # --variable k=v
+
+
+def template_variables(name):
+    v = list(VARIABLES)
+    uri = E.get("KVM_HOST_URI", "")
+    if name in VM_TEMPLATES and E.get("KVM_REMOTE_ENABLED") == "true" and uri and not any(x.startswith("libvirt_uri=") for x in v):
+        k = "/home/coder/.ssh/kvm"
+        v += [f"libvirt_uri={uri}?keyfile={k}/id_ed25519&knownhosts={k}/known_hosts", "domain_type=kvm"]
+    elif name == "windows11-kvm" and not any(x.startswith("libvirt_uri=") for x in v):
+        v += ["libvirt_uri=qemu+tcp://libvirt/system"]   # not enrolled: pushed for review only (catalog-gated, builds need a host)
+    return [a for x in v for a in ("--variable", x)]
 PILOT_TEMPLATE = "ubuntu-server-pilot"
 
 
@@ -109,7 +126,7 @@ def push(tok, names):
                     ["docker", "cp", overlay, f"{CONTAINER}:{source}/pilot.auto.tfvars.json"],
                     check=True, capture_output=True,
                 )
-            r = cli(tok, "templates", "push", n, "-d", source, "--yes")
+            r = cli(tok, "templates", "push", n, "-d", source, "--yes", *template_variables(n))
         finally:
             subprocess.run(["docker", "exec", "--user", "0", CONTAINER, "rm", "-rf", staging], capture_output=True)
         print(f"   {n}: pushed" if r.returncode == 0 else f"   {n}: push FAILED: {(r.stderr or r.stdout).strip()[-400:]}")
@@ -127,6 +144,8 @@ def create(tok, spec):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
+    while "--variable" in a:
+        i = a.index("--variable"); VARIABLES.append(a[i + 1]); del a[i:i + 2]
     first_user(); tok = token()
     if "--push" in a:
         i = a.index("--push"); names = []

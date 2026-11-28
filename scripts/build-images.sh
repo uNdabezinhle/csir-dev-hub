@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build the workspace images used by the Coder templates. Usage: scripts/build-images.sh [server|desktop|kali|all]
+# Build the workspace images used by the Coder templates.
+# Usage: scripts/build-images.sh [server|desktop|kali|jupyter|dotnet-java|embedded-arm|all]
+# jupyter, dotnet-java and embedded-arm build FROM csir-devhub/ubuntu-server:24.04 (built first when missing).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -n "${DOCKER_HOST:-}" ] || { [ -S /var/run/docker.sock ] && export DOCKER_HOST=unix:///var/run/docker.sock || export DOCKER_HOST=tcp://127.0.0.1:2375; }
@@ -14,4 +16,10 @@ fi
 if [[ $what == all || $what == kali ]]; then
   b -t csir-devhub/kali:rolling images/kali
 fi
+for img in jupyter dotnet-java embedded-arm; do
+  if [[ $what == all || $what == "$img" ]]; then
+    docker image inspect csir-devhub/ubuntu-server:24.04 >/dev/null 2>&1 || b --build-arg UBUNTU_VERSION=24.04 -t csir-devhub/ubuntu-server:24.04 images/ubuntu-server
+    b -t "csir-devhub/$img:24.04" "images/$img"
+  fi
+done
 docker images --format '{{.Repository}}:{{.Tag}}  {{.Size}}' | grep '^csir-devhub/' | sort

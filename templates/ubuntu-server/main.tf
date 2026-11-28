@@ -10,12 +10,12 @@ provider "docker" {}
 provider "coder" {}
 
 variable "workspace_image_id" {
-  description = "Optional Docker image ID pinned by the template publisher."
+  description = "Optional Docker image ID pinned by the template publisher (empty = the tagged image)."
   type        = string
-  default     = null
+  default     = ""
 
   validation {
-    condition     = var.workspace_image_id == null || can(regex("^sha256:[a-f0-9]{64}$", var.workspace_image_id))
+    condition     = var.workspace_image_id == "" || can(regex("^sha256:[a-f0-9]{64}$", var.workspace_image_id))
     error_message = "The workspace image ID must be a sha256 Docker image ID."
   }
 }
@@ -37,7 +37,7 @@ data "coder_parameter" "devhub_request_id" {
 data "coder_parameter" "ubuntu_version" {
   name         = "ubuntu_version"
   display_name = "Ubuntu release"
-  description  = var.workspace_image_id == null ? "26.04 LTS preferred, 24.04 LTS fallback" : "Ubuntu 24.04 LTS pinned for this pilot."
+  description  = var.workspace_image_id == "" ? "26.04 LTS preferred, 24.04 LTS fallback" : "Ubuntu 24.04 LTS pinned for this pilot."
   default      = "24.04"
   mutable      = false
   option {
@@ -45,7 +45,7 @@ data "coder_parameter" "ubuntu_version" {
     value = "24.04"
   }
   dynamic "option" {
-    for_each = var.workspace_image_id == null ? ["26.04"] : []
+    for_each = var.workspace_image_id == "" ? ["26.04"] : []
     content {
       name  = "Ubuntu 26.04 LTS"
       value = option.value
