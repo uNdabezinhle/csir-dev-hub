@@ -119,6 +119,18 @@ class AccessRequestTests(unittest.TestCase):
         self.assertTrue(v and v[0].startswith("project "))
 
 
+class BackupGaugeTests(unittest.TestCase):
+    def test_backup_status_to_gauges(self):
+        g = roadmap.backup_gauges({"status": "ok", "last_success_epoch": "1795884442", "offsite": "ok", "verify": {"status": "ok"}})
+        self.assertEqual(g, {"ok": True, "last": 1795884442.0, "offsite": 1})
+        self.assertEqual(roadmap.backup_gauges({"status": "ok", "offsite": "failed"})["offsite"], 0)
+        self.assertEqual(roadmap.backup_gauges({"status": "ok", "offsite": "disabled"})["offsite"], -1)
+        self.assertEqual(roadmap.backup_gauges({"status": "ok"})["offsite"], -1)
+        self.assertFalse(roadmap.backup_gauges({"status": "ok", "verify": {"status": "failed"}})["ok"])
+        self.assertEqual(roadmap.backup_gauges({"status": "unknown"})["last"], 0.0)
+        self.assertGreater(roadmap.backup_gauges({"status": "ok", "finished_at": "2026-11-28 18:47 SAST"})["last"], 0)
+
+
 class HookAndGateTests(unittest.TestCase):
     def setUp(self):
         db.init(); ext("scanner").init(); roadmap.init_schema()

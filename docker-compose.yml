@@ -118,16 +118,16 @@ services:
   node-exporter:
     <<: *restart
     image: prom/node-exporter:latest
-    command: ["--path.rootfs=/host"]
+    command: ["--path.rootfs=/host", "--collector.textfile.directory=/textfile"]
     pid: host
-    volumes: ["/:/host:ro,rslave"]
+    volumes: ["/:/host:ro,rslave", "./metrics-textfile:/textfile:ro"]   # textfile: tunnel supervisor health (tunnel.prom)
     mem_limit: 128m
     networks: [core]
 
   cadvisor:
     <<: *restart
     image: gcr.io/cadvisor/cadvisor:latest
-    command: ["--docker_only=true", "--housekeeping_interval=15s", "--store_container_labels=false", "--whitelisted_container_labels=com.coder.workspace_name,com.coder.user_name,com.docker.compose.service"]
+    command: ["--docker_only=true", "--containerd=${CADVISOR_CONTAINERD_SOCK:-/run/containerd/containerd.sock}", "--housekeeping_interval=15s", "--store_container_labels=false", "--whitelisted_container_labels=com.coder.workspace_name,com.coder.user_name,com.docker.compose.service"]
     privileged: true
     volumes:
       - /:/rootfs:ro

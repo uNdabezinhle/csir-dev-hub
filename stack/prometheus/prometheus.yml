@@ -3,6 +3,10 @@ global:
   evaluation_interval: 15s
   external_labels: {platform: csir-devhub}
 rule_files: [/etc/prometheus/alerts.yml]
+# Alertmanager (docker-compose.alerting.yml) is found by DNS: no alerting overlay -> no target, nothing is sent.
+alerting:
+  alertmanagers:
+    - dns_sd_configs: [{names: [alertmanager], type: A, port: 9093, refresh_interval: 30s}]
 scrape_configs:
   - job_name: prometheus
     static_configs: [{targets: ['localhost:9090']}]
@@ -18,3 +22,18 @@ scrape_configs:
   - job_name: portal
     metrics_path: /metrics
     static_configs: [{targets: ['portal:8088']}]
+  # optional overlays (proxy, registry, logging, alerting, minio): DNS discovery, so a disabled overlay has no target
+  # (and therefore no false ServiceDown alert)
+  - job_name: alertmanager
+    dns_sd_configs: [{names: [alertmanager], type: A, port: 9093}]
+  - job_name: proxy
+    dns_sd_configs: [{names: [proxy], type: A, port: 9180}]
+  - job_name: registry
+    dns_sd_configs: [{names: [registry], type: A, port: 5001}]
+  - job_name: loki
+    dns_sd_configs: [{names: [loki], type: A, port: 3100}]
+  - job_name: alloy
+    dns_sd_configs: [{names: [alloy], type: A, port: 12345}]
+  - job_name: minio
+    metrics_path: /minio/v2/metrics/cluster
+    dns_sd_configs: [{names: [minio], type: A, port: 9000}]

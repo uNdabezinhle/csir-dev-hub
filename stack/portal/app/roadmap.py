@@ -207,6 +207,20 @@ def _ts(s):
     try: return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
     except Exception: return None
 
+def backup_gauges(b):
+    """status.json (scripts/backup.sh + restore.sh --verify) -> backup gauges used by the DevHubBackup* alerts."""
+    ok = b.get("status") == "ok" and (b.get("verify") or {}).get("status", "ok") == "ok"
+    last = b.get("last_success_epoch")
+    if not last and b.get("status") == "ok":
+        try: last = dt.datetime.strptime(b.get("finished_at", "")[:16], "%Y-%m-%d %H:%M").timestamp()
+        except Exception: last = 0
+    off = b.get("offsite"); off = off.get("status") if isinstance(off, dict) else off
+    offsite = 1 if off == "ok" else (-1 if off in (None, "", "disabled") else (None if off == "running" else 0))
+    M.BACKUP_OK.set(1 if ok else 0); M.BACKUP_LAST_OK.set(float(last or 0))
+    if offsite is not None: M.BACKUP_OFFSITE_OK.set(offsite)
+    M.BACKUP_MAX_AGE.set(float(os.environ.get("BACKUP_MAX_AGE_HOURS", "26")) * 3600)
+    return {"ok": ok, "last": float(last or 0), "offsite": offsite}
+
 def refresh_cost_metrics(with_billing=True):
     from .reclaim import policy as rp
     led = {r["id"]: r for r in db.q("SELECT * FROM workspaces WHERE deleted_at IS NULL")}
@@ -232,17 +246,7 @@ def refresh_cost_metrics(with_billing=True):
     M.REQUESTS.clear()
     for r in db.q("SELECT kind, status, COUNT(*) n FROM access_requests GROUP BY kind, status"): M.REQUESTS.labels(r["kind"], r["status"]).set(r["n"])
     M.REQUESTS_EXPIRING.set(db.one("SELECT COUNT(*) n FROM access_requests WHERE status='provisioned' AND expires_at <= ?", (now + 86400,))["n"])
-    b = ext("backup").status()
-    ok = b.get("status") == "ok" and (b.get("verify") or {}).get("status", "ok") == "ok"
-    M.BACKUP_OK.set(1 if ok else 0)
-    last = b.get("last_success_epoch")
-    if not last and ok:
-        try: last = dt.datetime.strptime(b.get("finished_at", "")[:16], "%Y-%m-%d %H:%M").timestamp()
-        except Exception: last = 0
-    M.BACKUP_LAST_OK.set(float(last or 0))
-    off = (b.get("offsite") or {}).get("status")
-    M.BACKUP_OFFSITE_OK.set(1 if off == "ok" else (-1 if off in (None, "disabled") else 0))
-    M.BACKUP_MAX_AGE.set(float(os.environ.get("BACKUP_MAX_AGE_HOURS", "26")) * 3600)
+    backup_gauges(ext("backup").status())
     if with_billing:   # month-to-date from the billing export (same numbers as Admin -> Billing / CSV)
         start = dt.datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
         bill = ext("billing"); rows, _, _ = bill.usage(start, time.time())

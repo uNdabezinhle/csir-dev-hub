@@ -1,0 +1,86 @@
+// Grafana Alloy: ship container logs of the Dev Hub stack to Loki and tag the audit/security streams.
+//   log_type="audit"    portal audit events (one JSON line per event, logger "audit")
+//   log_type="security" Keycloak login/admin events (jboss-logging listener), Guacamole session start/end,
+//                       Coder login/workspace build lines, proxy access logs
+discovery.docker "stack" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "stack" {
+  targets = []
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_coder_owner"]
+    target_label  = "owner"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_org_csir_devhub_template"]
+    target_label  = "template"
+  }
+}
+
+loki.source.docker "stack" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.stack.targets
+  relabel_rules = discovery.relabel.stack.rules
+  labels        = {platform = "csir-devhub"}
+  forward_to    = [loki.process.classify.receiver]
+}
+
+loki.process "classify" {
+  stage.match {
+    selector = "{service=\"portal\"} |= \"\\\"audit\\\": true\""
+    stage.regex {
+      expression = "(?P<event>\\{\"audit\": true.*\\})\\s*$"
+    }
+    stage.json {
+      source      = "event"
+      expressions = {outcome = "", action = ""}
+    }
+    stage.labels {
+      values = {outcome = ""}
+    }
+    stage.static_labels {
+      values = {log_type = "audit"}
+    }
+  }
+  stage.match {
+    selector = "{service=\"keycloak\"} |~ \"type=\\\"?[A-Z_]+|operationType=\""
+    stage.static_labels {
+      values = {log_type = "security"}
+    }
+  }
+  stage.match {
+    selector = "{service=\"guacamole\"} |~ \"(?i)(authenticated|joined connection|left connection|connection .* (started|ended)|recording)\""
+    stage.static_labels {
+      values = {log_type = "security"}
+    }
+  }
+  stage.match {
+    selector = "{service=\"coder\"} |~ \"(?i)(login|oidc|workspace build|audit)\""
+    stage.static_labels {
+      values = {log_type = "security"}
+    }
+  }
+  stage.match {
+    selector = "{service=\"proxy\"} |= \"http.log.access\""
+    stage.static_labels {
+      values = {log_type = "access"}
+    }
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

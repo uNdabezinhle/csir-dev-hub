@@ -1,0 +1,9 @@
+apiVersion: 1
+datasources:
+  # Loki (docker-compose.logging.yml). Without the logging overlay the datasource exists but queries fail - harmless.
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData: {maxLines: 1000}

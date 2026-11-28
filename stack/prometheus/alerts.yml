@@ -15,9 +15,66 @@ groups:
         expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.9
         for: 5m
         labels: {severity: warning}
-        annotations: {summary: "Host memory above 90%"}
+        annotations: {summary: "Host memory above 90% ({{ $value | humanizePercentage }} used)"}
+      - alert: HostMemoryCritical
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.97
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Host memory above 97%: OOM kills likely"}
       - alert: HostDiskLow
-        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.1
+        expr: node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs|zfs|overlay",mountpoint!~"/host/(proc|sys|run).*"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs|zfs|overlay",mountpoint!~"/host/(proc|sys|run).*"} < 0.1
         for: 10m
         labels: {severity: warning}
-        annotations: {summary: "Host root disk below 10% free"}
+        annotations: {summary: "Disk {{ $labels.mountpoint }} below 10% free"}
+      - alert: HostDiskFillingUp
+        expr: predict_linear(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs|zfs"}[6h], 24 * 3600) < 0 and node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs|zfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs|zfs"} < 0.25
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Disk {{ $labels.mountpoint }} will fill within 24 h at the current rate"}
+  - name: csir-devhub-roadmap
+    rules:
+      # a platform container that existed 10 min ago is gone now (crashed and not restarted, or removed); one-shot
+      # init containers excluded
+      - alert: ContainerDown
+        expr: |
+          (count by (name) (container_last_seen{name=~"csir-devhub-.+", name!~".*-init-.*"} offset 10m)
+            unless count by (name) (container_last_seen{name=~"csir-devhub-.+"}))
+          or (time() - max by (name) (container_last_seen{name=~"csir-devhub-.+", name!~".*-init-.*"}) > 120)
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Platform container {{ $labels.name }} is not running"}
+      - alert: DevHubBackupFailed
+        expr: devhub_backup_last_status_ok == 0
+        for: 45m   # a running backup reports 0 for its duration
+        labels: {severity: critical}
+        annotations: {summary: "The last backup run failed or its restore test did not pass (Admin -> KVM & backups)"}
+      - alert: DevHubBackupTooOld
+        expr: time() - devhub_backup_last_success_timestamp_seconds > devhub_backup_max_age_seconds
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "No successful backup for {{ $value | humanizeDuration }} (threshold BACKUP_MAX_AGE_HOURS)"}
+      - alert: DevHubBackupOffsiteFailed
+        expr: devhub_backup_offsite_ok == 0
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "The off-site (S3) copy of the last backup failed verification"}
+      - alert: DevHubTunnelDown
+        expr: devhub_tunnel_enabled == 1 and on() (min(devhub_tunnel_up) == 0 or (time() - devhub_tunnel_last_check_timestamp_seconds > 300))
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Public tunnel unhealthy or its supervisor stopped reporting"}
+      - alert: DevHubLicencePoolExhausted
+        expr: devhub_licence_seats_total > 0 and devhub_licence_seats_used >= devhub_licence_seats_total
+        for: 15m
+        labels: {severity: info}
+        annotations: {summary: "Licence pool {{ $labels.pool }} has no free seats"}
+      - alert: DevHubRequestsAwaitingApproval
+        expr: sum(devhub_requests{status="pending"}) > 0
+        for: 24h
+        labels: {severity: info}
+        annotations: {summary: "{{ $value }} self-service request(s) pending approval for more than a day"}
+      # always firing: proves the Prometheus -> Alertmanager -> portal path end to end (routed to the portal only)
+      - alert: Watchdog
+        expr: vector(1)
+        labels: {severity: none}
+        annotations: {summary: "Alerting pipeline heartbeat"}

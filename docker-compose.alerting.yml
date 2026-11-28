@@ -1,0 +1,33 @@
+# Overlay: Alertmanager (ALERTING_ENABLED=true). Prometheus discovers it by DNS (stack/prometheus/prometheus.yml).
+# Receivers are rendered from env by stack/alertmanager/render.sh: the portal alert inbox (Admin -> Alerts) always;
+# email (ALERT_SMTP_HOST + ALERT_EMAIL_TO [+ ALERT_SMTP_FROM/USER/PASSWORD]) and an external webhook (ALERT_WEBHOOK_URL,
+# e.g. a Teams/Slack/ITSM bridge) only when configured - with no config nothing is sent off the box.
+services:
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/alertmanager-render.sh"]
+    ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"]
+    environment:
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-}
+      ALERT_SMTP_HOST: ${ALERT_SMTP_HOST:-}
+      ALERT_SMTP_FROM: ${ALERT_SMTP_FROM:-}
+      ALERT_SMTP_USER: ${ALERT_SMTP_USER:-}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
+      ALERT_SMTP_REQUIRE_TLS: ${ALERT_SMTP_REQUIRE_TLS:-true}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_REPEAT_INTERVAL: ${ALERT_REPEAT_INTERVAL:-4h}
+      ALERTMANAGER_PUBLIC_URL: http://localhost:${ALERTMANAGER_PORT:-9093}
+    volumes:
+      - ./stack/alertmanager/render.sh:/etc/alertmanager-render.sh:ro
+      - alertmanager-data:/alertmanager
+    mem_limit: 64m
+    networks: [core]
+  portal:
+    environment:
+      ALERTMANAGER_PUBLIC_URL: http://localhost:${ALERTMANAGER_PORT:-9093}
+      ALERT_RECEIVERS: "portal inbox${ALERT_EMAIL_TO:+, email}${ALERT_WEBHOOK_URL:+, webhook}"
+
+volumes:
+  alertmanager-data:

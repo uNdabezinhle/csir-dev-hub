@@ -6,7 +6,7 @@
 {
 	email {$ACME_EMAIL:admin@devhub.local}
 	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
-	admin 0.0.0.0:2019
+	admin localhost:2019   # admin API never leaves the container (no remote reconfiguration)
 	servers {
 		metrics
 	}
@@ -65,4 +65,9 @@ registry.{$DEVHUB_DOMAIN:devhub.local} {
 minio.{$DEVHUB_DOMAIN:devhub.local} {
 	import common
 	reverse_proxy minio:9001
+}
+
+# Prometheus metrics (core network only; port not published)
+:9180 {
+	metrics /metrics
 }

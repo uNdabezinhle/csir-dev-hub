@@ -242,5 +242,16 @@ def enable_coder_oidc():
     open(p, "w", newline="\n").write("\n".join(lines) + "\n"); os.chmod(p, 0o600)
     print("Coder: OIDC issuer set ->", issuer, "(run ./scripts/dc.sh up -d coder)")
 
+# ------------------------------------------------------------------ audit events (-> Loki via the jboss-logging listener)
+def setup_events():
+    """Login + admin events: stored in Keycloak for KEYCLOAK_EVENTS_DAYS (default 90) and written to the container log by the
+    jboss-logging listener, where Alloy ships them to Loki (log_type=security). Admin event representations (which can
+    contain credential payloads) are NOT included."""
+    days = int(E.get("KEYCLOAK_EVENTS_DAYS", "90"))
+    kc("PUT", f"/admin/realms/{REALM}/events/config", {"eventsEnabled": True, "eventsListeners": ["jboss-logging"],
+       "enabledEventTypes": [], "eventsExpiration": days * 86400, "adminEventsEnabled": True, "adminEventsDetailsEnabled": False})
+    print(f"Keycloak: login + admin events enabled (jboss-logging -> Loki; stored {days} days)")
+
 if __name__ == "__main__":
-    seed_ldap(); setup_keycloak(); setup_roles(); setup_mfa(); enable_coder_oidc()
+    if "--events-only" in sys.argv: kc_login(); setup_events(); sys.exit(0)
+    seed_ldap(); setup_keycloak(); setup_roles(); setup_mfa(); setup_events(); enable_coder_oidc()

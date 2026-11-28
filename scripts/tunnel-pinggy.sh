@@ -104,6 +104,21 @@ print(json.dumps({"provider": "pinggy", "mode": "lite", "checked_at": datetime.d
                   "check": "dns.google DoH + HTTP to the public IP", "services": svc}, indent=1))' > "$LOG/public-urls.json.tmp" \
     && mv "$LOG/public-urls.json.tmp" "$LOG/public-urls.json"
   docker cp -q "$LOG/public-urls.json" csir-devhub-portal-1:/data/public-urls.json 2>/dev/null || true
+  tunnel_metrics
+}
+tunnel_metrics() {  # node-exporter textfile collector -> Prometheus alert DevHubTunnelDown (metrics-textfile/tunnel.prom)
+  mkdir -p metrics-textfile
+  python3 - "$LOG/public-urls.json" "${1:-1}" > metrics-textfile/tunnel.prom.tmp <<'PY' && mv metrics-textfile/tunnel.prom.tmp metrics-textfile/tunnel.prom
+import json, sys, time
+enabled = sys.argv[2] == "1"
+try: svc = json.load(open(sys.argv[1]))["services"] if enabled else {}
+except Exception: svc = {}
+print("# HELP devhub_tunnel_up 1 if the public tunnel URL answered through public DNS + HTTP")
+print("# TYPE devhub_tunnel_up gauge")
+for n, s in svc.items(): print(f'devhub_tunnel_up{{service="{n}",provider="pinggy"}} {1 if s.get("healthy") else 0}')
+print("# TYPE devhub_tunnel_enabled gauge"); print(f"devhub_tunnel_enabled {1 if enabled else 0}")
+print("# TYPE devhub_tunnel_last_check_timestamp_seconds gauge"); print(f"devhub_tunnel_last_check_timestamp_seconds {int(time.time())}")
+PY
 }
 
 reconnect() {  # name port path -> new tunnel, waits (<=90 s) until it resolves publicly and answers
@@ -170,7 +185,7 @@ case "${1:-status}" in
     "$0" status ;;
   _supervise) supervise ;;
   down)
-    stop_all
+    stop_all; tunnel_metrics 0
     if [ -f public.env ]; then rm -f public.env; ./scripts/dc.sh up -d portal >"$LOG/compose.log" 2>&1; fi
     echo "pinggy tunnels stopped; portal back on local URLs" ;;
   status)   # LIVE check of every URL (public DNS + HTTP via the public IP), not just what was recorded
