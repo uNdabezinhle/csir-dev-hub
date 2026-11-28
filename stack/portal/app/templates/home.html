@@ -47,6 +47,7 @@
               {% if w.status == 'running' %}
                 {% if w.vscode and w.rdp %}<a class="btn light sm" target="_blank" rel="noopener" href="{{ w.vscode }}?folder=/home/coder">VS Code</a>{% endif %}
                 {% if (w.vscode or w.rdp) and w.novnc %}<a class="btn light sm" target="_blank" rel="noopener" href="{{ w.novnc }}">noVNC</a>{% endif %}
+                {% if w.jupyter %}<a class="btn light sm" target="_blank" rel="noopener" href="{{ w.jupyter }}">JupyterLab</a>{% endif %}
                 {% if w.vscode or w.rdp or w.novnc %}<a class="btn light sm" target="_blank" rel="noopener" href="{{ w.coder_url }}">Coder</a>{% endif %}
                 {% for action in ('stop', 'restart') %}<form class="inline" method="post" action="/workspaces/{{ w.id }}/{{ action }}">{{ csrf() }}<button type="submit" class="btn light sm">{{ action|capitalize }}</button></form>{% endfor %}
                 <span class="cell-meta">SSH: <code>coder ssh {{ w.name }}</code></span>

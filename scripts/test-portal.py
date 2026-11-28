@@ -20,7 +20,7 @@ H = E["HOST_IP"]; P = f"http://{H}:{E['ADMIN_CONSOLE_PORT']}"; KC = f"http://{H}
 keep = "--keep" in sys.argv; results = []
 KVM = E.get("KVM_ENABLED", "false") == "true"   # Docker Desktop / no-KVM hosts: VM + Windows checks are skipped
 def skip(name, why): print(f"SKIP {name}  [{why}]")
-def check(name, ok, extra=""): results.append(ok); print(("PASS " if ok else "FAIL ") + name + (f"  [{extra}]" if extra and not ok else ""))
+def check(name, ok, extra=""): ok = bool(ok); results.append(ok); print(("PASS " if ok else "FAIL ") + name + (f"  [{extra}]" if extra and not ok else ""))
 def session():
     jar = cookiejar(); return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 def get(op, url):
@@ -73,9 +73,9 @@ st, _, _ = get(eng, f"{P}/admin/audit"); check("B4 RBAC: engineer denied /admin/
 # C. provisioning + quota
 name = "e2e-server"
 st, body, _ = post(eng, f"{P}/workspaces", {"template": "ubuntu-server", "name": name, "cpu": 1, "memory": 1, "profile": "dev", "ubuntu_version": "24.04"})
-check("C1 engineer provisions ubuntu-server workspace", "being provisioned" in body, re.findall(r'class="flash[^"]*">([^<]+)', body))
+check("C1 engineer provisions ubuntu-server workspace", "being provisioned" in body, re.findall(r'class="flash[^"]*"[^>]*>([^<]+)', body))
 st, body, _ = post(eng, f"{P}/workspaces", {"template": "ubuntu-server", "name": "e2e-too-big", "cpu": 4, "memory": 16, "profile": "dev"})
-check("C2 quota enforced (16 GB request > engineer quota 12 GB denied, nothing provisioned)", "Quota exceeded" in body, re.findall(r'class="flash[^"]*">([^<]+)', body))
+check("C2 quota enforced (16 GB request > engineer quota 12 GB denied, nothing provisioned)", "Quota exceeded" in body, re.findall(r'class="flash[^"]*"[^>]*>([^<]+)', body))
 ws = None
 for _ in range(60):
     time.sleep(5)
@@ -106,11 +106,11 @@ if ws:
     check("D3 secrets mount is read-only", w.returncode != 0)
 post(eng, f"{P}/secrets/delete", {"name": "E2E_TOKEN"})
 st, body, _ = post(eng, f"{P}/workspaces", {"template": "ubuntu-server", "name": "e2e-isolated", "cpu": 1, "memory": 1, "profile": "windows-licensed"})
-check("C5 network-profile policy: windows-licensed not allowed on ubuntu-server", "not allowed" in body, re.findall(r'class="flash[^"]*">([^<]+)', body))
+check("C5 network-profile policy: windows-licensed not allowed on ubuntu-server", "not allowed" in body, re.findall(r'class="flash[^"]*"[^>]*>([^<]+)', body))
 st, body, _ = get(adm, f"{P}/admin/audit?actor={user}")
 check("E1 audit trail recorded login/create/denied/secret events", all(a in body for a in ["login.oidc", "workspace.create", "denied", "secret.put"]))
 # ======================================================================== Phase 2 modules
-def flashes(body): return re.findall(r'class="flash[^"]*">([^<]+)', body)
+def flashes(body): return re.findall(r'class="flash[^"]*"[^>]*>([^<]+)', body)
 def jget(op, path):
     st, b, _ = get(op, P + path); return st, (json.loads(b) if st == 200 and b.strip().startswith(("{", "[")) else b)
 def coder_api(method, path, body=None):
@@ -223,6 +223,39 @@ check("H4 JSON export by project with date range + totals", st == 200 and pj["me
 check("H5 RBAC: engineer denied billing export (403); /admin/billing renders for admin",
       get(eng, f"{P}/api/billing/usage")[0] == 403 and get(adm, f"{P}/admin/billing?group_by=project")[0] == 200)
 
+# R. roadmap: self-service requests + approvals + TTL cleanup, schedules, alert inbox, cost metrics -----------------
+rname = "e2e-req-" + str(int(time.time()) % 100000)
+st, b, _ = post(eng, f"{P}/requests", {"kind": "workspace", "template": "ubuntu-server", "name": rname, "cpu": 1, "memory": 1,
+                                        "profile": "dev", "ttl_hours": 1, "justification": "e2e: approval flow"})
+reqs = jget(eng, "/api/requests")[1]; req = next((r for r in reqs if r.get("name") == rname), None) if isinstance(reqs, list) else None
+check("R1 engineer submits a workspace request (pending, with justification + TTL)", bool(req and req["status"] == "pending"), flashes(b))
+if req:
+    st, b, _ = post(eng, f"{P}/requests/{req['id']}/approve", {"note": "self"})
+    check("R2 no self-approval (403)", st == 403, st)
+    st, b, _ = post(adm, f"{P}/requests/{req['id']}/reject", {"note": ""})
+    check("R3 rejection without a reason is refused", any("reason" in f for f in flashes(b)), flashes(b))
+    st, b, _ = post(adm, f"{P}/requests/{req['id']}/approve", {"note": "e2e ok"})
+    r2 = next((r for r in jget(adm, "/api/requests")[1] if r["id"] == req["id"]), {})
+    check("R4 approval auto-provisions the workspace in Coder (expiry set)", bool(r2.get("status") == "provisioned" and r2.get("workspace_id") and r2.get("expires_at")), (flashes(b), r2.get("status"), r2.get("error")))
+    if r2.get("workspace_id"):
+        time.sleep(10)
+        st, b, _ = post(adm, f"{P}/admin/requests/{req['id']}/expire-now", {})
+        r3 = next((r for r in jget(adm, "/api/requests")[1] if r["id"] == req["id"]), {})
+        check("R5 TTL expiry deletes the workspace and closes the request", r3.get("status") == "expired" and wait_ws_gone(r2["workspace_id"]), (flashes(b), r3.get("status")))
+st, sch = jget(adm, "/api/schedules")
+tpl_ttl = {t["template"]: t["default_ttl_hours"] for t in (sch.get("coder_templates") or [])} if isinstance(sch, dict) else {}
+check("R6 idle auto-shutdown: Coder template schedules match policy.json (kali 4 h, default 8 h)", tpl_ttl.get("kali") == 4 and tpl_ttl.get("ubuntu-server") == 8, tpl_ttl)
+tok = S.get("ALERT_WEBHOOK_TOKEN", "")
+def hook(token):
+    rq = urllib.request.Request(f"{P}/api/hooks/alerts", data=json.dumps({"receiver": "portal", "alerts": [{"status": "firing",
+         "labels": {"alertname": "E2EProbe", "severity": "info"}, "annotations": {"summary": "e2e"}}]}).encode(),
+         headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {})})
+    try: return urllib.request.urlopen(rq).status
+    except urllib.error.HTTPError as e: return e.code
+check("R7 alert webhook: 401 without token, stored with token, shown in /admin/alerts", bool(tok) and hook("") == 401 and hook(tok) == 200
+      and "E2EProbe" in get(adm, P + "/admin/alerts")[1])
+met = urllib.request.urlopen(f"{P}/metrics").read().decode()
+check("R8 cost/usage metrics exported to Prometheus", all(m in met for m in ["devhub_project_cost_per_hour", "devhub_workspace_idle_minutes", "devhub_requests", "devhub_backup_last_success_timestamp_seconds"]))
 # K. KVM provider + backup status ---------------------------------------------------------------------------------
 if KVM:
     st, kv = jget(adm, "/api/kvm")

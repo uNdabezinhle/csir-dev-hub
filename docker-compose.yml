@@ -194,6 +194,10 @@ services:
       GRAFANA_PUBLIC_URL: http://${HOST_IP}:${GRAFANA_PORT}
       KEYCLOAK_PUBLIC_URL: http://${HOST_IP}:${KEYCLOAK_PORT}
       LIBVIRT_CONTAINER: csir-devhub-libvirt-1
+      # roadmap: alert inbox webhook (bearer), backup-age alert threshold, enrolled remote KVM host (empty = KVM templates hidden)
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-}
+      BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-26}
+      KVM_HOST_URI: ${KVM_HOST_URI:-}
     volumes:
       - engine-socket:/run/devhub-engine:ro
       - portal-data:/data

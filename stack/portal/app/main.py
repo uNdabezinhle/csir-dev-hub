@@ -59,6 +59,8 @@ def need(request, perm=None):
 # route below, otherwise "/admin/images/scan" would be captured as template="scan".
 from . import phase2, sdlc, sdlc_gate, sdlc_identity, sdlc_store  # noqa: E402
 phase2.register(app, need, render, flash, ip)
+from . import roadmap  # noqa: E402
+roadmap.register(app, need, render, flash, ip)
 sdlc_identity.register(app, render, flash, ip)
 sdlc.register(app, render, flash, ip)
 app.mount("/api/sdlc/automation", sdlc_gate.app())
@@ -68,7 +70,7 @@ tpl.env.globals.update(sdlc_project_enabled=sdlc_store.project_enabled, sdlc_ena
 @app.on_event("startup")
 def startup():
     db.init(); ext("licence").init(); ext("scanner").init(); auth.bootstrap_admin()
-    reclaim.start()
+    reclaim.start(); roadmap.init()
     threading.Thread(target=_metrics_loop, daemon=True).start()
     log.info("portal started; coder healthy=%s", coder.healthy())
 
@@ -224,6 +226,7 @@ def enrich(ws, ledger):
             "last_used": ws.get("last_used_at", "")[:16].replace("T", " "), "outdated": ws.get("outdated"),
             "vscode": coder.app_url(ws, "code-server") if "code-server" in apps else None,
             "novnc": coder.app_url(ws, "novnc") if "novnc" in apps else None,
+            "jupyter": coder.app_url(ws, "jupyter") if "jupyter" in apps else None,
             "rdp": "rdp" in item.get("access", []), "coder_url": f"{CODER_PUBLIC_URL}/@{ws['owner_name']}/{ws['name']}",
             "cost": quotas.estimate(l.get("cpu") or 0, l.get("mem_gb") or 0) if l else None}
 
@@ -247,16 +250,17 @@ def home(request: Request):
                            if i["published"] or not i.get("pinned_image_id")],
                   projects=user_projects(u), rates=quotas.unit_rates())
 
-@app.post("/workspaces")
-def create_ws(request: Request, template: str = Form(...), name: str = Form(...), cpu: int = Form(2), memory: int = Form(2),
-              profile: str = Form("dev"), project_id: str = Form(""), ubuntu_version: str = Form("24.04"), ide: str = Form("full"),
-              blueprint_id: Annotated[int | None, Form()] = None):
-    u = need(request, "workspace.own")
+class ProvisionDenied(Exception):
+    def __init__(self, reason, msg): super().__init__(msg); self.reason = reason; self.msg = msg
+
+def provision(u, template, name, cpu=2, memory=2, profile="dev", project_id="", ubuntu_version="24.04", ide="full",
+              blueprint_id=None, client_ip="", actor=None, skip_quota=False, via_request=None, ttl_ms=8 * 3600 * 1000):
+    """Validate and create a Coder workspace for user u (self-service form, and approved requests - roadmap 4, where
+    actor = approver and skip_quota lets an approval override the personal quota but not the project budget).
+    Raises ProvisionDenied; returns (workspace, catalog item, cpu, memory, profile)."""
+    actor = actor or u["username"]
     name = name.strip().lower()
-    def deny(reason, msg):
-        QUOTA_DENIALS.labels(reason=reason).inc(); audit.log(u["username"], "workspace.create", f"{u['username']}/{name}", msg, ip(request), "denied")
-        flash(request, msg, "err"); return RedirectResponse("/", 303)
-    if not NAME_RE.match(name): return deny("name", "Name must be 3-32 chars: lowercase letters, digits, dashes")
+    if not NAME_RE.match(name): raise ProvisionDenied("name", "Name must be 3-32 chars: lowercase letters, digits, dashes")
     blueprint = None
     if blueprint_id is not None:
         blueprint = blueprints.get(blueprint_id)
@@ -270,25 +274,28 @@ def create_ws(request: Request, template: str = Form(...), name: str = Form(...)
         ide = spec["ide"]
     item = next((i for i in catalog_items(u) if i["template"] == template), None)
     if not item or (item.get("pinned_image_id") and not item["published"]):
-        return deny("catalog", f"Template '{template}' is not in the published catalog")
-    if item.get("min_role") == "engineer" and set(u["roles"]) <= {"guest", "auditor"}: return deny("role", f"{item['display_name']} is not available to your role")
-    if profile not in allowed_profiles(u, item): return deny("profile", f"Network profile '{profile}' not allowed for you on this template")
+        raise ProvisionDenied("catalog", f"Template '{template}' is not in the published catalog")
+    if item.get("min_role") == "engineer" and set(u["roles"]) <= {"guest", "auditor"}: raise ProvisionDenied("role", f"{item['display_name']} is not available to your role")
+    if profile not in allowed_profiles(u, item): raise ProvisionDenied("profile", f"Network profile '{profile}' not allowed for you on this template")
+    if (not via_request and not rbac.can(u, "*")
+            and template in POLICY.get("approvals", {}).get("require_approval_templates", [])):
+        raise ProvisionDenied("approval", f"{item['display_name']} requires approval: submit it under Requests")
     if "guest" in u["roles"] and len(u["roles"]) == 1:
         if blueprint and (cpu > 1 or memory > 2):
-            return deny("resources", "This blueprint exceeds the guest resource limit")
+            raise ProvisionDenied("resources", "This blueprint exceeds the guest resource limit")
         cpu, memory = min(cpu, 1), min(memory, 2)
-    if cpu < 1 or memory < 1: return deny("resources", "CPU and memory must be positive")
+    if cpu < 1 or memory < 1: raise ProvisionDenied("resources", "CPU and memory must be positive")
     try: project = db.one("SELECT * FROM projects WHERE id=?", (int(project_id),)) if project_id else None
-    except ValueError: return deny("project", "Invalid project")
-    if project_id and not project: return deny("project", "Project does not exist")
-    if project and project["id"] not in [p["id"] for p in user_projects(u)]: return deny("project", "You are not a member of that project")
+    except ValueError: raise ProvisionDenied("project", "Invalid project")
+    if project_id and not project: raise ProvisionDenied("project", "Project does not exist")
+    if project and not via_request and project["id"] not in [p["id"] for p in user_projects(u)]: raise ProvisionDenied("project", "You are not a member of that project")
     from .extensions.scanner import policy as scan_policy
     if blueprint:
         if item.get("image") != spec["catalog_image"] or ext("scanner").image_id(spec["catalog_image"]) != spec["catalog_image_id"]:
-            return deny("image", "The blueprint image changed or is unavailable. Ask the project owner for a new blueprint.")
+            raise ProvisionDenied("image", "The blueprint image changed or is unavailable. Ask the project owner for a new blueprint.")
     must_check_image = blueprint is not None or item.get("pinned_image_id") or scan_policy().get("enforce_on_create")
     gate = catalog_image_blockers(item) if item.get("image") and must_check_image else []
-    if gate: return deny("image", "Image not approved: " + "; ".join(gate))
+    if gate: raise ProvisionDenied("image", "Image not approved: " + "; ".join(gate))
     owner = u["username"]
     request_id = uuid4().hex
     evidence = None
@@ -297,14 +304,14 @@ def create_ws(request: Request, template: str = Form(...), name: str = Form(...)
                     "request_id": request_id, "project_id": project["id"], "project": project["name"],
                     "workspace_name": name, "requested_by": owner, "requested_at": time.time(), "recipe": spec,
                     "cost_estimate": quotas.estimate(cpu, memory)}
-    v = provisioning.reserve(u, name, template, profile, cpu, memory, project, request_id, evidence)
-    if v: return deny("quota", "Quota exceeded: " + "; ".join(v))
+    v = provisioning.reserve(u, name, template, profile, cpu, memory, project, request_id, evidence, skip_personal_quota=skip_quota)
+    if v: raise ProvisionDenied("quota", "Quota exceeded: " + "; ".join(v))
     lic = ext("licence"); pool = lic.pool_for(profile, template)
     if pool:   # reserve a licence seat before provisioning; returned again if provisioning fails
-        try: lic.checkout(pool, u, owner, workspace=f"{owner}/{name}", project=project, ip=ip(request), request_name=name, request_id=request_id)
+        try: lic.checkout(pool, u, owner, workspace=f"{owner}/{name}", project=project, ip=client_ip, request_name=name, request_id=request_id)
         except Exception as e:
             provisioning.cancel(owner, name, request_id=request_id)
-            return deny("licence", f"Licence: {e}")
+            raise ProvisionDenied("licence", f"Licence: {e}")
     submitted = False
     try:
         coder.ensure_user(u["username"], u["email"], u["full_name"], "oidc" if u["auth_source"] == "oidc" else "password")
@@ -323,19 +330,34 @@ def create_ws(request: Request, template: str = Form(...), name: str = Form(...)
         provisioning.submitted(owner, name, request_id)
         submitted = True
         version = {"template_version_id": spec["template_version_id"]} if blueprint else {}
-        ws = coder.create_workspace(u["username"], template, name, params, ttl_ms=8 * 3600 * 1000, **version)
+        ws = coder.create_workspace(u["username"], template, name, params, ttl_ms=ttl_ms, **version)
     except Exception as e:
         rejected = isinstance(e, coder.CoderError) and (
             e.status is None or (400 <= e.status < 500 and e.status != 408)
         )
         if not submitted or rejected:
             provisioning.cancel(owner, name, request_id=request_id)
-        audit.log(u["username"], "workspace.create", f"{u['username']}/{name}", str(e)[:300], ip(request), "error")
-        flash(request, f"Provisioning failed: {e}", "err"); return RedirectResponse("/", 303)
+        audit.log(actor, "workspace.create", f"{u['username']}/{name}", str(e)[:300], client_ip, "error")
+        raise ProvisionDenied("error", f"Provisioning failed: {e}")
     provisioning.complete(ws, request_id=request_id)
     WS_ACTIONS.labels(action="create", template=template).inc()
-    audit.log(u["username"], "workspace.create", f"{u['username']}/{name}", {"template": template, "cpu": cpu, "mem_gb": memory, "profile": profile,
-              "project": project["name"] if project else None}, ip(request))
+    audit.log(actor, "workspace.create", f"{u['username']}/{name}", {"template": template, "cpu": cpu, "mem_gb": memory, "profile": profile,
+              "project": project["name"] if project else None, **({"request": via_request} if via_request else {})}, client_ip)
+    return ws, item, cpu, memory, profile
+
+@app.post("/workspaces")
+def create_ws(request: Request, template: str = Form(...), name: str = Form(...), cpu: int = Form(2), memory: int = Form(2),
+              profile: str = Form("dev"), project_id: str = Form(""), ubuntu_version: str = Form("24.04"), ide: str = Form("full"),
+              blueprint_id: Annotated[int | None, Form()] = None):
+    u = need(request, "workspace.own")
+    name = name.strip().lower()
+    try:
+        ws, item, cpu, memory, profile = provision(u, template, name, cpu, memory, profile, project_id, ubuntu_version, ide, blueprint_id, ip(request))
+    except ProvisionDenied as e:
+        if e.reason != "error":
+            QUOTA_DENIALS.labels(reason=e.reason).inc()
+            audit.log(u["username"], "workspace.create", f"{u['username']}/{name}", e.msg, ip(request), "denied")
+        flash(request, e.msg, "err"); return RedirectResponse("/", 303)
     flash(request, f"Workspace '{name}' is being provisioned ({item['display_name']}, {cpu} vCPU / {memory} GB, profile {profile}).")
     return RedirectResponse("/", 303)
 
@@ -735,6 +757,11 @@ def admin_image_update(request: Request, template: str, published: int = Form(0)
     d = json.loads(r["data"]); d.update(default_cpu=default_cpu, default_mem=default_mem, description=description or d["description"])
     if published and not coder.template_by_name(template):
         flash(request, f"Cannot publish '{template}': no Coder template with that name has been pushed yet", "err"); return RedirectResponse("/admin/images", 303)
+    if published:
+        kvm_ok, kvm_why = roadmap.kvm_publish_check(template)
+        if not kvm_ok:
+            audit.log(u["username"], "catalog.publish", template, {"blocked": [kvm_why]}, ip(request), "denied")
+            flash(request, f"Cannot publish '{template}': {kvm_why}", "err"); return RedirectResponse("/admin/images", 303)
     if published and d.get("image") and (not r["published"] or d.get("pinned_image_id")):
         blockers = catalog_image_blockers(d)
         if blockers:
@@ -769,7 +796,9 @@ def admin_reclaim(request: Request):
     u = need(request, "workspace.view_all")
     try: plan = reclaim.evaluate(); err = None
     except Exception as e: plan, err = [], str(e)
-    return render(request, "admin_reclaim.html", u, plan=plan, policy=reclaim.policy(), error=err)
+    try: sched = roadmap.template_schedules()
+    except Exception: sched = []
+    return render(request, "admin_reclaim.html", u, plan=plan, policy=reclaim.policy(), error=err, schedules=sched)
 
 @app.post("/admin/reclaim")
 def admin_reclaim_run(request: Request):

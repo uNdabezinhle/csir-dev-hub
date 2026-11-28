@@ -164,6 +164,46 @@
     "require_approval": true,
     "allow_risk_acceptance": true,
     "risk_acceptance_days": 30,
-    "enforce_on_create": false
+    "enforce_on_create": false,
+    "scan_on_push": true
+  },
+  "approvals": {
+    "_comment": "Roadmap 4: self-service requests. Approver = owner of the request's project (project-owner role), else a hub-admin; no self-approval. Approved requests are provisioned automatically and cleaned up at expiry.",
+    "require_approval_templates": [
+      "windows-kvm",
+      "windows11-kvm"
+    ],
+    "default_ttl_hours": 168,
+    "max_ttl_hours": 720,
+    "on_expiry": "delete",
+    "override_user_quota": true,
+    "allow_self_approval": false
+  },
+  "schedules": {
+    "_comment": "Roadmap 5: Coder template schedules (OSS: default autostop TTL + activity bump), pushed by the portal at startup and from Admin -> Reclaim. Existing workspaces keep their own TTL (pinned demo workspaces have none).",
+    "default": {
+      "default_ttl_hours": 8,
+      "activity_bump_hours": 1
+    },
+    "kali": {
+      "default_ttl_hours": 4,
+      "activity_bump_hours": 1
+    },
+    "jupyter": {
+      "default_ttl_hours": 8,
+      "activity_bump_hours": 2
+    },
+    "ubuntu-vm": {
+      "default_ttl_hours": 4,
+      "activity_bump_hours": 1
+    },
+    "windows-kvm": {
+      "default_ttl_hours": 4,
+      "activity_bump_hours": 1
+    },
+    "windows11-kvm": {
+      "default_ttl_hours": 4,
+      "activity_bump_hours": 1
+    }
   }
 }

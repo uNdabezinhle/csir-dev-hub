@@ -7,12 +7,14 @@ from . import audit, db, quotas
 RECOVERY_GRACE_SECONDS = 600
 
 
-def reserve(user, name, template, profile, cpu, memory, project, request_id=None, evidence=None):
+def reserve(user, name, template, profile, cpu, memory, project, request_id=None, evidence=None, skip_personal_quota=False):
     owner = user["username"]
     with db.tx(immediate=True) as conn:
         if db.one("SELECT 1 FROM workspace_requests WHERE owner=? AND name=?", (owner, name)):
             return ["a provisioning request for this workspace is already pending"]
         violations = quotas.check(user, cpu, memory, project)
+        if skip_personal_quota:   # approved request: the approval overrides the personal quota, never the project budget
+            violations = [v for v in violations if v.startswith("project ")]
         if violations:
             return violations
         conn.execute(

@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block body %}
+<h1>Alerts</h1>
+<p class="muted">Alertmanager notifications received by the portal inbox (always-on receiver). Other receivers: {{ receivers }}.
+{% if am %}<a href="{{ am }}">Alertmanager</a>{% endif %} - rules: stack/prometheus/alerts.yml.</p>
+<div class="card"><table><tr><th>Received</th><th>Status</th><th>Alert</th><th>Severity</th><th>Summary</th><th>Labels</th></tr>
+{% for a in rows %}<tr><td>{{ a.received_at|ts }}</td><td><span class="badge {{ a.status }}">{{ a.status }}</span></td><td>{{ a.alertname }}</td><td>{{ a.severity }}</td><td>{{ a.summary }}</td><td class="muted" style="font-size:11px">{{ a.labels }}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No alert notifications received.</td></tr>{% endfor %}</table></div>
+{% endblock %}

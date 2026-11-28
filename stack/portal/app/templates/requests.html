@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% block body %}
+<h1>Requests &amp; approvals</h1>
+<p class="muted">Request a workspace (e.g. templates that need approval, or more than your quota) or a Windows licence seat for a fixed time.
+The owner of the selected project (or a hub-admin) approves; approved requests are provisioned automatically and cleaned up when they expire
+(on expiry: {{ cfg.on_expiry }}). Default TTL {{ cfg.default_ttl_hours }} h, max {{ cfg.max_ttl_hours }} h.</p>
+{% if can(user,'workspace.own') %}
+<div class="card"><b>New workspace request</b><form method="post" action="/requests" class="row"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="workspace">
+<div><label>Template</label><select name="template">{% for i in catalog %}<option value="{{ i.template }}">{{ i.display_name }}{% if i.template in cfg.require_approval_templates %} (approval required){% endif %}</option>{% endfor %}</select></div>
+<div><label>Name</label><input name="name" placeholder="my-workspace" required></div>
+<div><label>vCPU</label><input name="cpu" type="number" value="2" min="1" max="8"></div>
+<div><label>Memory GB</label><input name="memory" type="number" value="4" min="1" max="16"></div>
+<div><label>Profile</label><select name="profile"><option>dev</option><option>isolated</option><option>windows-licensed</option></select></div>
+<div><label>Project (approver)</label><select name="project_id"><option value="">- hub-admin -</option>{% for p in projects %}<option value="{{ p.id }}">{{ p.name }} (owner {{ p.owner }})</option>{% endfor %}</select></div>
+<div><label>TTL hours</label><input name="ttl_hours" type="number" value="{{ cfg.default_ttl_hours }}" min="1" max="{{ cfg.max_ttl_hours }}"></div>
+<div style="flex:2"><label>Justification</label><input name="justification" required placeholder="project / ticket / why"></div>
+<button class="btn">Submit</button></form></div>
+<div class="card"><b>New licence request</b><form method="post" action="/requests" class="row"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="licence">
+<div><label>Pool</label><select name="pool">{% for p in pools %}<option value="{{ p.id }}">{{ p.id }} ({{ p.available }} free)</option>{% endfor %}</select></div>
+<div><label>Project (approver)</label><select name="project_id"><option value="">- hub-admin -</option>{% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+<div><label>TTL hours</label><input name="ttl_hours" type="number" value="{{ cfg.default_ttl_hours }}" min="1" max="{{ cfg.max_ttl_hours }}"></div>
+<div style="flex:2"><label>Justification</label><input name="justification" required></div>
+<button class="btn">Submit</button></form></div>{% endif %}
+<div class="card"><table><tr><th>#</th><th>Kind</th><th>Requester</th><th>What</th><th>TTL</th><th>Status</th><th>Approver</th><th>Expires</th><th></th></tr>
+{% for r in rows %}<tr><td>{{ r.id }}</td><td>{{ r.kind }}</td><td>{{ r.requester }}</td>
+<td>{% if r.kind == 'workspace' %}{{ r.template }} "{{ r.name }}" {{ r.cpu }} vCPU/{{ r.mem_gb }} GB {{ r.profile }}{% else %}seat from {{ r.pool }}{% endif %}<br><span class="muted">{{ r.justification }}</span></td>
+<td>{{ r.ttl_hours|int }} h</td><td><span class="badge {{ r.status }}">{{ r.status }}</span>{% if r.error %}<br><span class="muted">{{ r.error }}</span>{% endif %}</td>
+<td>{{ r.approver or '-' }}{% if r.decision_note %}<br><span class="muted">{{ r.decision_note }}</span>{% endif %}</td><td>{{ r.expires_at|ts }}</td>
+<td>{% if r.can_decide %}<form method="post" action="/requests/{{ r.id }}/approve" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input name="note" placeholder="note"><button class="btn light">Approve</button></form>
+<form method="post" action="/requests/{{ r.id }}/reject" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input name="note" placeholder="reason" required><button class="btn red">Reject</button></form>{% endif %}
+{% if r.status == 'pending' and r.requester == user.username %}<form method="post" action="/requests/{{ r.id }}/cancel" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn light">Cancel</button></form>{% endif %}
+{% if r.status == 'provisioned' and can(user,'*') %}<form method="post" action="/admin/requests/{{ r.id }}/expire-now" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn red">Expire now</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="muted">No requests.</td></tr>{% endfor %}</table></div>
+{% endblock %}

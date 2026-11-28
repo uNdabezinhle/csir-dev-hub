@@ -15,6 +15,9 @@ services:
       - libvirt-qemu-etc:/etc/libvirt/qemu    # persistent domain + network definitions across container re-creates
     mem_limit: ${LIBVIRT_MEM_LIMIT:-5g}   # guest RAM + QEMU/TCG overhead (~1 GB per TCG guest)
     networks: [core]
+  portal:
+    environment:
+      KVM_ENABLED: "true"   # catalog gate: templates with "requires": "kvm" (local libvirt) are publishable
 
 volumes:
   libvirt-data:
