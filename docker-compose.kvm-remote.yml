@@ -1,0 +1,10 @@
+# Overlay: remote KVM host over qemu+ssh (KVM_REMOTE_ENABLED=true, written by scripts/kvm-enrol-host.sh).
+# Mounts the provisioner key + pinned host key into Coder (terraform-provider-libvirt uses them via the URI's
+# keyfile + knownhosts URI parameters). The portal reads KVM_HOST_URI to publish the KVM-gated catalog items.
+services:
+  coder:
+    volumes:
+      - ./secrets/kvm:/home/coder/.ssh/kvm:ro
+  portal:
+    environment:
+      KVM_HOST_URI: ${KVM_HOST_URI:-}
