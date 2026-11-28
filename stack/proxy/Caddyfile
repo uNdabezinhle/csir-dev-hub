@@ -1,0 +1,68 @@
+# CSIR Dev Hub reverse proxy (Caddy 2). One TLS front door on named hosts:
+#   portal.<domain>  coder.<domain>  sso.<domain>  grafana.<domain>  guac.<domain>  [registry.<domain>] [minio.<domain>]
+# TLS_ISSUER=internal (default): Caddy's local CA issues certs for *.devhub.local (PoC; export the root with
+#   scripts/proxy-ca.sh and trust it). TLS_ISSUER=<email>: ACME (Let's Encrypt) for a real public DNS domain.
+#   TLS_ISSUER="<ca-url> <email>" style options go through ACME_CA (e.g. an internal ACME CA such as step-ca / AD CS).
+{
+	email {$ACME_EMAIL:admin@devhub.local}
+	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+	admin 0.0.0.0:2019
+	servers {
+		metrics
+	}
+}
+
+(common) {
+	tls {$TLS_ISSUER:internal}
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+portal.{$DEVHUB_DOMAIN:devhub.local} {
+	import common
+	reverse_proxy portal:8088
+}
+
+coder.{$DEVHUB_DOMAIN:devhub.local} {
+	import common
+	reverse_proxy coder:3000
+}
+
+sso.{$DEVHUB_DOMAIN:devhub.local} {
+	import common
+	reverse_proxy keycloak:8080
+}
+
+grafana.{$DEVHUB_DOMAIN:devhub.local} {
+	import common
+	reverse_proxy grafana:3000
+}
+
+guac.{$DEVHUB_DOMAIN:devhub.local} {
+	import common
+	redir / /guacamole/ 302
+	reverse_proxy guacamole:8080
+}
+
+# Optional services: answer 502 until their overlay is enabled (REGISTRY_ENABLED / MINIO_ENABLED).
+registry.{$DEVHUB_DOMAIN:devhub.local} {
+	import common
+	request_body {
+		max_size 4GB
+	}
+	reverse_proxy registry:5000
+}
+
+minio.{$DEVHUB_DOMAIN:devhub.local} {
+	import common
+	reverse_proxy minio:9001
+}

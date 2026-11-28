@@ -1,0 +1,37 @@
+# Overlay: TLS reverse proxy (Caddy) in front of portal / Coder / Keycloak / Grafana / Guacamole on named hosts.
+# Added by scripts/dc.sh when PROXY_ENABLED=true in .env. Default: Caddy internal CA for *.devhub.local (PoC).
+# Real domain: DEVHUB_DOMAIN=devhub.csir.co.za + TLS_ISSUER=<email> (ACME) - see docs/reverse-proxy.md.
+# This overlay only adds the front door; the canonical URLs (Coder access URL, Keycloak hostname, OIDC issuer) switch to
+# the https hostnames with docker-compose.proxy-canonical.yml (PROXY_CANONICAL=true).
+services:
+  proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "${PROXY_HTTP_PORT:-80}:80"
+      - "${PROXY_HTTPS_PORT:-443}:443"
+    environment:
+      DEVHUB_DOMAIN: ${DEVHUB_DOMAIN:-devhub.local}
+      TLS_ISSUER: ${TLS_ISSUER:-internal}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@devhub.local}
+      ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+    volumes:
+      - ./stack/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data        # certificates + local CA root (pki/authorities/local/root.crt)
+      - caddy-config:/config
+    mem_limit: 128m
+    networks:
+      core:
+        # containers resolve the public hostnames to the proxy as well (canonical mode, smoke tests)
+        aliases:
+          - portal.${DEVHUB_DOMAIN:-devhub.local}
+          - coder.${DEVHUB_DOMAIN:-devhub.local}
+          - sso.${DEVHUB_DOMAIN:-devhub.local}
+          - grafana.${DEVHUB_DOMAIN:-devhub.local}
+          - guac.${DEVHUB_DOMAIN:-devhub.local}
+          - registry.${DEVHUB_DOMAIN:-devhub.local}
+          - minio.${DEVHUB_DOMAIN:-devhub.local}
+
+volumes:
+  caddy-data:
+  caddy-config:

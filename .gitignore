@@ -32,3 +32,8 @@ packer/*/output*/
 packer_cache/
 packer/*/build-*.log
 packer/*/virtio-win.iso
+
+# --- reverse proxy CA export (scripts/proxy-ca.sh) ---
+certs/
+# --- node-exporter textfile metrics (backup/tunnel status) ---
+metrics-textfile/

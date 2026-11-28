@@ -1,0 +1,28 @@
+# Overlay: make the TLS hostnames the canonical URLs (PROXY_CANONICAL=true, requires PROXY_ENABLED=true).
+# Coder access URL, Keycloak hostname, OIDC issuer and portal links move to https://<svc>.<domain>.
+# After switching run ./scripts/start.sh (bootstrap-identity re-registers the OIDC redirect URIs).
+# With the internal CA, browsers and workspace containers must trust scripts/proxy-ca.sh's root certificate and resolve
+# the names (DNS or hosts file) - with a real domain + ACME (public CA, public DNS) nothing else is needed.
+services:
+  coder:
+    environment:
+      CODER_ACCESS_URL: https://coder.${DEVHUB_DOMAIN:-devhub.local}
+      CODER_OIDC_ISSUER_URL: https://sso.${DEVHUB_DOMAIN:-devhub.local}/realms/csir
+      SSL_CERT_DIR: /etc/ssl/certs:/caddy-data/caddy/pki/authorities/local   # trust the internal CA root
+    volumes:
+      - caddy-data:/caddy-data:ro
+  keycloak:
+    environment:
+      KC_HOSTNAME: https://sso.${DEVHUB_DOMAIN:-devhub.local}
+      KC_PROXY_HEADERS: xforwarded
+  portal:
+    environment:
+      CODER_PUBLIC_URL: https://coder.${DEVHUB_DOMAIN:-devhub.local}
+      PORTAL_PUBLIC_URL: https://portal.${DEVHUB_DOMAIN:-devhub.local}
+      OIDC_ISSUER_URL: https://sso.${DEVHUB_DOMAIN:-devhub.local}/realms/csir
+      KEYCLOAK_PUBLIC_URL: https://sso.${DEVHUB_DOMAIN:-devhub.local}
+      GRAFANA_PUBLIC_URL: https://grafana.${DEVHUB_DOMAIN:-devhub.local}
+      GUAC_PUBLIC_URL: https://guac.${DEVHUB_DOMAIN:-devhub.local}/guacamole
+  grafana:
+    environment:
+      GF_SERVER_ROOT_URL: https://grafana.${DEVHUB_DOMAIN:-devhub.local}
