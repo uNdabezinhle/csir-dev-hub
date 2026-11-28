@@ -54,6 +54,12 @@ class ImageID(BaseModel):
     image_id: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
 
 
+class RegistryImage(BaseModel):
+    repository: str = Field(pattern=r"^[a-z0-9]+(?:[._/-][a-z0-9]+)*$", max_length=200)
+    tag: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+    digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+
+
 class Command(BaseModel):
     args: list[str]
 
@@ -175,6 +181,42 @@ def scan_archive(image_id):
                 return json.load(tar.extractfile("report.json"))
         finally:
             ctr.remove(force=True)
+
+
+@app.post("/scan-registry")
+def scan_registry(body: RegistryImage):
+    """Roadmap 6: scan an image in the internal registry by digest (Trivy remote mode, fixed registry host, core network)."""
+    registry = os.getenv("REGISTRY_INTERNAL", "")
+    if not registry:
+        raise HTTPException(404, "Internal registry is not enabled")
+    if not SCAN_SLOT.acquire(blocking=False):
+        raise HTTPException(409, "Another image scan is running")
+    try:
+        ref = f"{registry}/{body.repository}@{body.digest}"
+        command = ["image", "--image-src", "remote", "--insecure", "--quiet", "--scanners", "vuln", "--format", "json",
+                   "--output", "/tmp/report.json", "--timeout", "20m", ref]
+        env = {k: os.getenv(v, "") for k, v in (("TRIVY_USERNAME", "REGISTRY_USER"), ("TRIVY_PASSWORD", "REGISTRY_PASSWORD"))}
+        kwargs = dict(environment=env, network=os.getenv("CORE_NETWORK", "csir-devhub-core"), mem_limit="1g",
+                      volumes={"csir-devhub_trivy-cache": {"bind": "/root/.cache/trivy", "mode": "rw"}},
+                      labels={"org.csir.devhub.role": "image-scan"})
+        with client() as cli:
+            try:
+                ctr = cli.containers.create(TRIVY_IMAGE, command, **kwargs)
+            except docker.errors.ImageNotFound:
+                cli.images.pull(TRIVY_IMAGE)
+                ctr = cli.containers.create(TRIVY_IMAGE, command, **kwargs)
+            try:
+                ctr.start()
+                rc = ctr.wait(timeout=1500)["StatusCode"]
+                if rc:
+                    raise HTTPException(502, f"Trivy exited with status {rc}")
+                stream, _ = ctr.get_archive("/tmp/report.json")
+                with tarfile.open(fileobj=io.BytesIO(b"".join(stream))) as tar:
+                    return json.load(tar.extractfile("report.json"))
+            finally:
+                ctr.remove(force=True)
+    finally:
+        SCAN_SLOT.release()
 
 
 class LocalKvm(KvmProvider):

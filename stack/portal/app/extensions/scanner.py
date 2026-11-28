@@ -5,7 +5,7 @@ local image store; the JSON report is summarised per severity and stored in the 
 hub-admins) review results and approve or reject a specific image *digest*. Publishing a catalog item whose image has
 no approved scan, or whose latest scan exceeds the critical-CVE threshold, is blocked (policy.json -> image_scanning,
 overridable at runtime by a hub-admin). A hub-admin may record a time-boxed risk acceptance instead of fixing CVEs."""
-import json, time, threading, logging, gzip, base64
+import json, os, time, threading, logging, gzip, base64
 from .. import db, audit, engine
 from ..config import POLICY
 log = logging.getLogger("scanner")
@@ -21,6 +21,37 @@ CREATE TABLE IF NOT EXISTS image_approvals (
   risk_accepted INTEGER DEFAULT 0, note TEXT, decided_by TEXT, decided_at REAL, expires_at REAL);
 """
 
+# Internal OCI registry (roadmap 6, docker-compose.registry.yml). Images are named by their host-side reference
+# (REGISTRY_PUBLIC/repo:tag, what the Docker host pulls); the engine broker scans the same image as registry:5000/repo:tag
+# with Trivy in remote mode on the core network. The manifest digest identifies the scanned content.
+REGISTRY_URL = os.environ.get("REGISTRY_URL", "")              # e.g. http://registry:5000 ("" = registry disabled)
+REGISTRY_PUBLIC = os.environ.get("REGISTRY_PUBLIC", "localhost:5000")
+REGISTRY_USER = os.environ.get("REGISTRY_USER", "")
+REGISTRY_PASSWORD = os.environ.get("REGISTRY_PASSWORD", "")
+MANIFEST_TYPES = ", ".join(["application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json",
+                            "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"])
+
+def is_registry_ref(image): return bool(REGISTRY_URL) and bool(image) and image.startswith(REGISTRY_PUBLIC + "/")
+
+def _split(image):
+    repo, _, tag = image[len(REGISTRY_PUBLIC) + 1:].partition(":"); return repo, tag or "latest"
+
+def registry_req(path, method="GET"):
+    import httpx
+    auth = (REGISTRY_USER, REGISTRY_PASSWORD) if REGISTRY_USER else None
+    return httpx.request(method, REGISTRY_URL + path, auth=auth, headers={"Accept": MANIFEST_TYPES}, timeout=15)
+
+def registry_digest(image):
+    repo, tag = _split(image); r = registry_req(f"/v2/{repo}/manifests/{tag}", "HEAD")
+    return r.headers.get("Docker-Content-Digest") if r.status_code == 200 else None
+
+def registry_catalog():
+    out = []
+    for repo in (registry_req("/v2/_catalog").json().get("repositories") or []):
+        tags = registry_req(f"/v2/{repo}/tags/list").json().get("tags") or []
+        out.append({"repo": repo, "tags": [{"tag": t, "image": f"{REGISTRY_PUBLIC}/{repo}:{t}"} for t in sorted(tags)]})
+    return out
+
 def policy():
     return {**POLICY.get("image_scanning", {}), **(db.get_setting("image_scanning", {}) or {})}
 
@@ -34,12 +65,15 @@ class ImageScanner:
 
     # -------------------------------------------------------------- scanning
     def image_id(self, image):
+        if is_registry_ref(image):
+            try: return registry_digest(image)
+            except Exception: return None
         try: return engine.call("image-id", image=image)
         except Exception: return None
 
     def start_scan(self, image, actor, ip=""):
         iid = self.image_id(image)
-        if not iid: raise ValueError(f"image '{image}' not found in the local Docker image store")
+        if not iid: raise ValueError(f"image '{image}' not found in the " + ("internal registry" if is_registry_ref(image) else "local Docker image store"))
         with db.tx() as c:
             sid = c.execute("INSERT INTO image_scans(image,image_id,status,started_at,requested_by,scanner) VALUES (?,?,?,?,?,?)",
                             (image, iid, "running", time.time(), actor, engine.TRIVY_IMAGE)).lastrowid
@@ -49,7 +83,11 @@ class ImageScanner:
 
     def _run(self, sid, image, image_id):
         try:
-            rep = engine.call("scan", timeout=1600, image_id=image_id)
+            if is_registry_ref(image):
+                repo, tag = _split(image)
+                rep = engine.call("scan-registry", timeout=1600, repository=repo, tag=tag, digest=image_id)
+            else:
+                rep = engine.call("scan", timeout=1600, image_id=image_id)
             self._store(sid, rep)
             r = self.scan(sid=sid)
             audit.log("scanner", "image.scan.result", image, {"scan": sid, **{k: r[k] for k in ("critical", "high", "medium", "low")}})

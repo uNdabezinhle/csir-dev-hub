@@ -1,0 +1,35 @@
+# registry:2 config (rendered at container start: __TOKEN__ <- REGISTRY_NOTIFY_TOKEN). Notifications -> portal scan-on-push.
+version: 0.1
+log:
+  level: info
+  formatter: json
+storage:
+  filesystem:
+    rootdirectory: /var/lib/registry
+  delete:
+    enabled: true
+http:
+  addr: :5000
+  headers:
+    X-Content-Type-Options: [nosniff]
+  debug:
+    addr: :5001
+    prometheus:
+      enabled: true
+      path: /metrics
+auth:
+  htpasswd:
+    realm: csir-devhub-registry
+    path: /auth/htpasswd
+notifications:
+  events:
+    includereferences: true
+  endpoints:
+    - name: devhub-portal
+      url: http://portal:8088/api/hooks/registry
+      headers:
+        Authorization: [Bearer __TOKEN__]
+      timeout: 5s
+      threshold: 5
+      backoff: 10s
+      ignoredmediatypes: [application/octet-stream]

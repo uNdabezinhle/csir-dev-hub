@@ -1,0 +1,33 @@
+# Overlay: internal OCI registry (registry:2, htpasswd auth) - REGISTRY_ENABLED=true. Published on 127.0.0.1 only
+# (and https://registry.<domain> through the proxy). Every push notifies the portal, which runs the Trivy scanning gate on
+# the pushed tag (scan-on-push). Credentials: REGISTRY_USER / REGISTRY_PASSWORD in secrets/devhub.env
+# (scripts/bootstrap-registry.sh writes secrets/registry.htpasswd and logs the local Docker client in).
+services:
+  registry:
+    image: registry:2.8.3
+    restart: unless-stopped
+    ports: ["127.0.0.1:${REGISTRY_PORT:-5000}:5000"]
+    environment:
+      REGISTRY_NOTIFY_TOKEN: ${REGISTRY_NOTIFY_TOKEN:-}
+    entrypoint: ["/bin/sh", "-c", "sed \"s|__TOKEN__|$$REGISTRY_NOTIFY_TOKEN|\" /etc/registry-config.tmpl > /etc/docker/registry/config.yml && exec registry serve /etc/docker/registry/config.yml"]
+    volumes:
+      - registry-data:/var/lib/registry
+      - ./stack/registry/config.yml.tmpl:/etc/registry-config.tmpl:ro
+      - ./secrets/registry.htpasswd:/auth/htpasswd:ro
+    mem_limit: 128m
+    networks: [core]
+  portal:
+    environment:
+      REGISTRY_URL: http://registry:5000
+      REGISTRY_PUBLIC: localhost:${REGISTRY_PORT:-5000}
+      REGISTRY_USER: ${REGISTRY_USER:-}
+      REGISTRY_PASSWORD: ${REGISTRY_PASSWORD:-}
+      REGISTRY_NOTIFY_TOKEN: ${REGISTRY_NOTIFY_TOKEN:-}
+  engine-broker:   # Trivy scans pushed images straight from the registry (remote image source) on the core network
+    environment:
+      REGISTRY_INTERNAL: registry:5000
+      REGISTRY_USER: ${REGISTRY_USER:-}
+      REGISTRY_PASSWORD: ${REGISTRY_PASSWORD:-}
+
+volumes:
+  registry-data:
